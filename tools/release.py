@@ -175,6 +175,7 @@ def main() -> None:
     release_symbols.require_sidecars(
         output, "lokr", version, [entry["target"] for entry in artifacts]
     )
+    release_symbols.check_packages_have_no_symbols(output)
     release = {
         "schema_version": 1,
         "version": version,

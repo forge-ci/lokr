@@ -114,3 +114,33 @@ def require_sidecars(output: Path, name: str, version: str, triples: Iterable[st
     missing = [t for t in triples if not (output / sidecar_name(name, version, t)).is_file()]
     if missing:
         raise MissingSidecar("missing debug-symbol sidecar for: " + ", ".join(missing))
+
+
+class SymbolsInPackage(RuntimeError):
+    """A PyPI wheel or sdist carries debug symbols; they ship on the release only."""
+
+
+_SYMBOL_SUFFIXES = (".debug", ".pdb", "-symbols.tar.zst")
+
+
+def _is_symbol_member(member: str) -> bool:
+    return member.endswith(_SYMBOL_SUFFIXES) or any(
+        part.endswith(".dSYM") for part in member.split("/")
+    )
+
+
+def check_packages_have_no_symbols(output: Path) -> None:
+    """Fail when any wheel or sdist in `output` contains symbols or a sidecar."""
+    import zipfile
+
+    offenders: list[str] = []
+    for package in sorted(output.glob("*.whl")):
+        with zipfile.ZipFile(package) as archive:
+            names = archive.namelist()
+        offenders += [f"{package.name}:{n}" for n in names if _is_symbol_member(n)]
+    for package in sorted(output.glob("*.tar.gz")):
+        with tarfile.open(package) as archive:
+            names = archive.getnames()
+        offenders += [f"{package.name}:{n}" for n in names if _is_symbol_member(n)]
+    if offenders:
+        raise SymbolsInPackage("debug symbols in a Python package: " + ", ".join(offenders))

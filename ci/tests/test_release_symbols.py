@@ -123,3 +123,42 @@ class RealLinuxSplitTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PackageSymbolsTest(unittest.TestCase):
+    def _zip(self, path: Path, members: list[str]) -> Path:
+        import zipfile
+
+        with zipfile.ZipFile(path, "w") as archive:
+            for member in members:
+                archive.writestr(member, b"x")
+        return path
+
+    def test_wheel_with_symbols_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            for bad in ("lokr/lokr.debug", "lokr/lokr.pdb", "lokr.dSYM/Contents/x",
+                        "lokr-v0.1.0-x86_64-unknown-linux-musl-symbols.tar.zst"):
+                wheel = self._zip(Path(directory) / "lokr-0.1.0-py3-none-any.whl",
+                                  ["lokr/__init__.py", bad])
+                with self.assertRaises(rs.SymbolsInPackage):
+                    rs.check_packages_have_no_symbols(Path(directory))
+                wheel.unlink()
+
+    def test_sdist_with_symbols_fails(self) -> None:
+        import io
+        import tarfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            sdist = Path(directory) / "lokr-0.1.0.tar.gz"
+            with tarfile.open(sdist, "w:gz") as tar:
+                info = tarfile.TarInfo("lokr-0.1.0/lokr.debug")
+                info.size = 1
+                tar.addfile(info, io.BytesIO(b"x"))
+            with self.assertRaises(rs.SymbolsInPackage):
+                rs.check_packages_have_no_symbols(Path(directory))
+
+    def test_clean_wheel_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            self._zip(Path(directory) / "lokr-0.1.0-py3-none-any.whl",
+                      ["lokr/__init__.py", "lokr/bin/lokr"])
+            rs.check_packages_have_no_symbols(Path(directory))
