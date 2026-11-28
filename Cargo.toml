@@ -41,3 +41,9 @@ targets = [
     "aarch64-pc-windows-msvc",
 ]
 
+
+# lokr has no Dylint lint libraries, and soldr 0.9.59's
+# rust-nightly-versions.v1.json has no nightly mapping for Rust 1.95, so the
+# dylint step cannot run here. Lint with fmt and clippy only (soldr#3958).
+[workspace.metadata.soldr.lint]
+steps = ["fmt", "clippy"]
