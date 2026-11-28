@@ -13,10 +13,14 @@ import platform
 import shutil
 import subprocess
 import tempfile
+import sys
 import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "ci"))
+
+import release_symbols  # noqa: E402
 
 
 def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -104,6 +108,9 @@ def build(target: str, output: Path, version: str) -> dict:
     environment.pop("DISPLAY", None)
     environment.pop("WAYLAND_DISPLAY", None)
     environment["CARGO_TARGET_DIR"] = str(ROOT / "target")
+    environment["CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO"] = (
+        release_symbols.split_debuginfo(target)
+    )
     if target.endswith("windows-msvc"):
         environment["RUSTFLAGS"] = (
             environment.get("RUSTFLAGS", "") + " -C target-feature=+crt-static"
@@ -115,13 +122,18 @@ def build(target: str, output: Path, version: str) -> dict:
     )
     extension = ".exe" if target.endswith("windows-msvc") else ""
     asset = output / f"lokr-{target}{extension}"
-    shutil.copy2(ROOT / "target" / target / "release" / f"lokr{extension}", asset)
+    release_dir = ROOT / "target" / target / "release"
+    shutil.copy2(release_dir / f"lokr{extension}", asset)
     asset.chmod(0o755)
+    unstripped_size = asset.stat().st_size
+    sidecar = release_symbols.stage(asset, release_dir, "lokr", version, target, output)
     verify_linux_linkage(asset, target)
     if native_verifiable(target):
         verify_native(asset, version)
     with asset.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    with sidecar.open("rb") as stream:
+        sidecar_digest = hashlib.file_digest(stream, "sha256").hexdigest()
     return {
         "target": target,
         "asset": asset.name,
@@ -129,6 +141,12 @@ def build(target: str, output: Path, version: str) -> dict:
         "size_bytes": asset.stat().st_size,
         "format": "raw",
         "member": None,
+        "unstripped_size_bytes": unstripped_size,
+        "symbols": {
+            "asset": sidecar.name,
+            "sha256": sidecar_digest,
+            "size_bytes": sidecar.stat().st_size,
+        },
     }
 
 
@@ -154,6 +172,9 @@ def main() -> None:
     artifacts = [
         build(target, output, version) for target in arguments.target or targets
     ]
+    release_symbols.require_sidecars(
+        output, "lokr", version, [entry["target"] for entry in artifacts]
+    )
     release = {
         "schema_version": 1,
         "version": version,
@@ -164,7 +185,11 @@ def main() -> None:
         json.dumps(release, indent=2) + "\n", encoding="utf-8"
     )
     (output / "SHA256SUMS").write_text(
-        "".join(f"{entry['sha256']}  {entry['asset']}\n" for entry in artifacts),
+        "".join(
+            f"{entry['sha256']}  {entry['asset']}\n"
+            f"{entry['symbols']['sha256']}  {entry['symbols']['asset']}\n"
+            for entry in artifacts
+        ),
         encoding="utf-8",
     )
     print(output)

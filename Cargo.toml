@@ -21,7 +21,11 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "sync-s
 [profile.release]
 opt-level = "s"
 lto = "thin"
-strip = true
+# REL-009: keep line tables; tools/release.py strips after linking and ships
+# them as a symbols sidecar (ci/release_symbols.py). split-debuginfo is set
+# per target there: "off" on Linux, "packed" on macOS and Windows.
+debug = "line-tables-only"
+strip = "none"
 
 [workspace]
 
