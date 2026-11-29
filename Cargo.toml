@@ -27,6 +27,14 @@ lto = "thin"
 debug = "line-tables-only"
 strip = "none"
 
+[profile.dev.package."*"]
+debug = false
+opt-level = 0
+
+[profile.test.package."*"]
+debug = false
+opt-level = 0
+
 [workspace]
 
 [workspace.metadata.soldr]
@@ -42,8 +50,8 @@ targets = [
 ]
 
 
-# lokr has no Dylint lint libraries, and soldr 0.9.59's
-# rust-nightly-versions.v1.json has no nightly mapping for Rust 1.95, so the
-# dylint step cannot run here. Lint with fmt and clippy only (soldr#3958).
+# lokr has no Dylint lint libraries, so there is no dylint step to run
+# (rust-nightly-versions.v1.json does map Rust 1.98 now). Lint with fmt and
+# clippy only (soldr#3958).
 [workspace.metadata.soldr.lint]
 steps = ["fmt", "clippy"]
