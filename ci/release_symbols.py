@@ -65,6 +65,13 @@ def platform_symbols(release_dir: Path, name: str, triple: str) -> Path:
         candidate = release_dir / f"{name}.pdb"
     else:
         raise ValueError(f"no cargo-emitted symbols for {triple}")
+    if not candidate.exists() and "apple-darwin" in triple:
+        # rustc runs dsymutil only on a macOS host; a cross build from Linux
+        # leaves the DWARF in the binary. LLVM's dsymutil reads any Mach-O.
+        tool = shutil.which("dsymutil") or shutil.which("llvm-dsymutil")
+        binary = release_dir / name
+        if tool and binary.is_file():
+            _run([tool, str(binary), "-o", str(candidate)])
     if not candidate.exists():
         raise MissingSidecar(f"{triple}: cargo did not emit {candidate.name}")
     return candidate
