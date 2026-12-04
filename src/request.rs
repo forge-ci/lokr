@@ -27,6 +27,9 @@ impl std::fmt::Display for RequestError {
 impl std::error::Error for RequestError {}
 
 pub const WARNING: &str = "This is NOT your computer or login password.";
+/// Shown instead of [`WARNING`] for `--elevation`: sudo asks for exactly that.
+pub const ELEVATION_WARNING: &str =
+    "Administrator access: this IS your account password, and it goes only to sudo.";
 pub const FORMAT_ERROR: &str = "Format error: the value must fully match the expected format. Try again (three attempts maximum).";
 
 #[derive(Clone)]
@@ -43,8 +46,21 @@ pub struct Request {
     pub hint: Option<String>,
     pub pattern: Option<String>,
     pub multiline: bool,
+    /// A privilege-elevation (sudo) request: the account password is expected.
+    pub elevation: bool,
     pub sink: Sink,
     pub requester: String,
+}
+
+impl Request {
+    /// The fixed warning line for this kind of request.
+    pub fn warning(&self) -> &'static str {
+        if self.elevation {
+            ELEVATION_WARNING
+        } else {
+            WARNING
+        }
+    }
 }
 
 fn meaningful(value: &str, title: bool) -> bool {
@@ -175,6 +191,7 @@ impl Request {
         let mut hint = None;
         let mut pattern = None;
         let mut multiline = false;
+        let mut elevation = false;
         let mut sink = None;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
@@ -188,6 +205,7 @@ impl Request {
                     pattern = Some(args.next().ok_or(RequestError)?)
                 }
                 "--multiline" if !multiline => multiline = true,
+                "--elevation" if !elevation => elevation = true,
                 "--to-file" if sink.is_none() => {
                     sink = Some(Sink::File(args.next().ok_or(RequestError)?.into()))
                 }
@@ -210,6 +228,7 @@ impl Request {
             hint,
             pattern,
             multiline,
+            elevation,
             sink: sink.ok_or(RequestError)?,
             requester: requester(),
         };
@@ -565,6 +584,7 @@ mod tests {
             hint: Some("four digits".into()),
             pattern: Some("[0-9]{4}".into()),
             multiline: false,
+            elevation: false,
             sink: Sink::File(path.clone()),
             requester: "fake-test-agent".into(),
         };

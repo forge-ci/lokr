@@ -30,9 +30,17 @@ The window permanently displays **This is NOT your computer or login password.**
 On Linux without a display it uses the controlling terminal with echo disabled;
 it never reads the agent's stdin. Empty terminal input cancels; for multiline
 input an empty line finishes the entry. No display and no terminal fails closed.
+The window asks to stay above ordinary windows, so a blocked caller is never
+waiting on a dialog hidden behind others.
+
+`--elevation` marks a privilege-elevation (sudo) request, where the account
+password *is* expected: the window is titled "administrator (sudo) password",
+the fixed line reads **Administrator access: this IS your account password, and
+it goes only to sudo.** instead of the warning above, and the button reads
+"Authorize".
 
 ```text
-lokr request --title TITLE --message MESSAGE [--hint HINT] [--pattern REGEX] [--multiline]
+lokr request --title TITLE --message MESSAGE [--hint HINT] [--pattern REGEX] [--multiline] [--elevation]
              (--to-file PATH | --to-keyring SERVICE USER | --to-command CMD [ARG...])
 ```
 

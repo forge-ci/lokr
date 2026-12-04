@@ -316,3 +316,44 @@ fn verification_commands_never_start_interaction_or_write_state() {
         assert!(directory.path().read_dir().unwrap().next().is_none());
     }
 }
+
+#[test]
+fn elevation_flag_selects_the_sudo_dialog_text() {
+    let parse = |extra: &[&str]| {
+        let mut args = vec![
+            "--title",
+            "Administrator (sudo) password for alice on host",
+            "--message",
+            "Run as root: apt-get install foo",
+        ];
+        args.extend_from_slice(extra);
+        args.extend(["--to-file", "x"]);
+        Request::parse(args.into_iter().map(String::from).collect()).unwrap()
+    };
+    let sudo = parse(&["--elevation"]);
+    assert!(sudo.elevation);
+    assert_eq!(sudo.warning(), lokr::request::ELEVATION_WARNING);
+    assert_eq!(lokr::request_ui::submit_label(&sudo), "Authorize");
+    assert!(lokr::request_ui::window_title(&sudo).contains("sudo"));
+    let plain = parse(&[]);
+    assert!(!plain.elevation);
+    assert_eq!(plain.warning(), lokr::request::WARNING);
+    assert_eq!(lokr::request_ui::submit_label(&plain), "Store credential");
+    // The flag may appear once.
+    assert!(Request::parse(
+        [
+            "--title",
+            "Administrator (sudo) password for alice on host",
+            "--message",
+            "Run as root: apt-get install foo",
+            "--elevation",
+            "--elevation",
+            "--to-file",
+            "x",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect()
+    )
+    .is_err());
+}
