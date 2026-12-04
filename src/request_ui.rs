@@ -1,5 +1,5 @@
 //! Native masked window and controlling-terminal fallback.
-use crate::request::{Prompt, Request, RequestError, Validation, FORMAT_ERROR, WARNING};
+use crate::request::{Prompt, Request, RequestError, Validation, FORMAT_ERROR};
 use kernal_api::gfx::{self, App, Event, Frame, Key, WindowOptions};
 use std::io::Write;
 use std::sync::{Arc, Mutex};
@@ -21,9 +21,12 @@ impl Prompt for SystemPrompt {
         let fallback_request = request.clone();
         let request = request.clone();
         let validation = Validation::new(request.pattern.as_deref())?;
-        let options = WindowOptions::new("lokr — credential request")
+        // A request blocks its caller; a window hidden behind others looks
+        // like a hang, so every request asks to stay above ordinary windows.
+        let options = WindowOptions::new(window_title(&request))
             .size(660.0, 540.0)
-            .resizable(true);
+            .resizable(true)
+            .always_on_top(true);
         let result = gfx::run(
             options,
             Window {
@@ -40,6 +43,24 @@ impl Prompt for SystemPrompt {
         }
         let answer = output.lock().map_err(|_| RequestError)?.take();
         answer
+    }
+}
+
+/// The OS window title, which is what a taskbar or window switcher shows.
+pub fn window_title(request: &Request) -> &'static str {
+    if request.elevation {
+        "lokr — administrator (sudo) password"
+    } else {
+        "lokr — credential request"
+    }
+}
+
+/// The submit button's label.
+pub fn submit_label(request: &Request) -> &'static str {
+    if request.elevation {
+        "Authorize"
+    } else {
+        "Store credential"
     }
 }
 
@@ -62,7 +83,7 @@ struct Window {
 impl App for Window {
     fn frame(&mut self, frame: &mut Frame<'_>) {
         // Keep the fixed warning visible even with unusually long request context.
-        frame.heading(WARNING);
+        frame.heading(self.request.warning());
         frame.heading(&self.request.title);
         frame.scroll(120.0, |frame| frame.label(&self.request.message));
         if let Some(hint) = &self.request.hint {
@@ -94,7 +115,7 @@ impl App for Window {
         if self.error {
             frame.label(FORMAT_ERROR);
         }
-        if frame.button("Store credential") {
+        if frame.button(submit_label(&self.request)) {
             if self.submit() {
                 frame.close();
             } else {
@@ -107,7 +128,7 @@ impl App for Window {
             frame.close();
         }
         frame.separator();
-        frame.label(WARNING);
+        frame.label(self.request.warning());
     }
 }
 
@@ -155,7 +176,10 @@ impl Prompt for TtyPrompt {
         writeln!(
             tty,
             "\n{}\n{}\nRequesting process: {}\n{}",
-            request.title, request.message, request.requester, WARNING
+            request.title,
+            request.message,
+            request.requester,
+            request.warning()
         )
         .map_err(|_| RequestError)?;
         if let Some(hint) = &request.hint {
@@ -173,7 +197,12 @@ impl Prompt for TtyPrompt {
             }
             loop {
                 let mut line = Zeroizing::new(
-                    rpassword::prompt_password("Credential: ").map_err(|_| RequestError)?,
+                    rpassword::prompt_password(if request.elevation {
+                        "Password: "
+                    } else {
+                        "Credential: "
+                    })
+                    .map_err(|_| RequestError)?,
                 );
                 if line.is_empty() {
                     break;
