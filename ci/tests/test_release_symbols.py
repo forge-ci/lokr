@@ -71,6 +71,27 @@ class SymbolFilesTest(unittest.TestCase):
             with self.assertRaises(rs.MissingSidecar):
                 rs.platform_symbols(Path(directory), "lokr", "x86_64-apple-darwin")
 
+    def test_cross_built_darwin_runs_dsymutil(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as directory:
+            release = Path(directory)
+            (release / "lokr").write_bytes(b"macho")
+            calls = []
+
+            def fake_run(command):
+                calls.append(command)
+                Path(command[-1]).mkdir()
+
+            with mock.patch.object(rs.shutil, "which", return_value="/bin/dsymutil"), mock.patch.object(
+                rs, "_run", side_effect=fake_run
+            ):
+                found = rs.platform_symbols(release, "lokr", "x86_64-apple-darwin")
+            self.assertEqual(found, release / "lokr.dSYM")
+            self.assertEqual(
+                calls, [["/bin/dsymutil", str(release / "lokr"), "-o", str(release / "lokr.dSYM")]]
+            )
+
     def test_require_sidecars(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
