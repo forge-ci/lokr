@@ -1,6 +1,6 @@
 [package]
 name = "lokr"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.95.0"
 description = "Local secrets catalog for AI agents: shows which keys exist and where, never their values."
@@ -10,7 +10,7 @@ repository = "https://github.com/forge-ci/lokr"
 authors = ["Zach Vorhies"]
 
 [dependencies]
-kernal-api = { version = "=0.1.41", default-features = false, features = ["json", "gfx-egui"] }
+kernal-api = { git = "https://github.com/forge-ci/kernal-api", rev = "bffa479", default-features = false, features = ["json", "gfx-egui"] }
 
 regex = "1"
 zeroize = "1"

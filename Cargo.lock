@@ -1577,9 +1577,8 @@ dependencies = [
 
 [[package]]
 name = "kernal-api"
-version = "0.1.41"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1e909f9bfb4bcdd1ca113c5e1311def07af539e69a6ebef54a18b5fd2b524ad"
+version = "0.1.47"
+source = "git+https://github.com/forge-ci/kernal-api?rev=bffa479#bffa479403ae62867ea2952fd18fd66f5e634cba"
 dependencies = [
  "blake3",
  "eframe",
@@ -1741,7 +1740,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lokr"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "kernal-api",
  "keyring",

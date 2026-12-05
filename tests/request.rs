@@ -338,7 +338,7 @@ fn elevation_flag_selects_the_sudo_dialog_text() {
     let plain = parse(&[]);
     assert!(!plain.elevation);
     assert_eq!(plain.warning(), lokr::request::WARNING);
-    assert_eq!(lokr::request_ui::submit_label(&plain), "Store credential");
+    assert_eq!(lokr::request_ui::submit_label(&plain), "Store");
     // The flag may appear once.
     assert!(Request::parse(
         [
@@ -356,4 +356,29 @@ fn elevation_flag_selects_the_sudo_dialog_text() {
         .collect()
     )
     .is_err());
+}
+
+#[test]
+fn x11_retry_needs_both_displays() {
+    use std::ffi::OsStr;
+    let some = |s: &'static str| Some(OsStr::new(s));
+    assert!(lokr::request_ui::x11_retry_possible(
+        some("wayland-0"),
+        some(":0")
+    ));
+    assert!(!lokr::request_ui::x11_retry_possible(None, some(":0")));
+    assert!(!lokr::request_ui::x11_retry_possible(
+        some("wayland-0"),
+        None
+    ));
+    assert!(!lokr::request_ui::x11_retry_possible(some(""), some(":0")));
+}
+
+#[test]
+fn long_text_is_elided_to_fit_the_fixed_window() {
+    let long = "x".repeat(1000);
+    let out = lokr::request_ui::elide(&long, 240);
+    assert_eq!(out.chars().count(), 240);
+    assert!(out.contains('…'));
+    assert_eq!(lokr::request_ui::elide("short", 240), "short");
 }
