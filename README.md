@@ -35,9 +35,11 @@ waiting on a dialog hidden behind others.
 
 `--elevation` marks a privilege-elevation (sudo) request, where the account
 password *is* expected: the window is titled "administrator (sudo) password",
-the fixed line reads **Administrator access: this IS your account password, and
-it goes only to sudo.** instead of the warning above, and the button reads
-"Authorize".
+the fixed line reads **This is your account password. It goes only to sudo.**
+instead of the warning above, the button reads
+"Authorize", and the window is a compact fixed-size prompt (Enter submits,
+Escape cancels). If a Wayland window cannot open, lokr retries over X11 before
+falling back to the terminal.
 
 ```text
 lokr request --title TITLE --message MESSAGE [--hint HINT] [--pattern REGEX] [--multiline] [--elevation]

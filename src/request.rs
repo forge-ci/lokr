@@ -28,8 +28,7 @@ impl std::error::Error for RequestError {}
 
 pub const WARNING: &str = "This is NOT your computer or login password.";
 /// Shown instead of [`WARNING`] for `--elevation`: sudo asks for exactly that.
-pub const ELEVATION_WARNING: &str =
-    "Administrator access: this IS your account password, and it goes only to sudo.";
+pub const ELEVATION_WARNING: &str = "This is your account password. It goes only to sudo.";
 pub const FORMAT_ERROR: &str = "Format error: the value must fully match the expected format. Try again (three attempts maximum).";
 
 #[derive(Clone)]
