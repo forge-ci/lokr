@@ -17,33 +17,90 @@ impl Prompt for SystemPrompt {
             return TtyPrompt.collect(request, validation);
         }
         let output = Arc::new(Mutex::new(Ok(None)));
-        let shared = output.clone();
-        let fallback_request = request.clone();
-        let request = request.clone();
-        let validation = Validation::new(request.pattern.as_deref())?;
         // A request blocks its caller; a window hidden behind others looks
         // like a hang, so every request asks to stay above ordinary windows.
-        let options = WindowOptions::new(window_title(&request))
-            .size(660.0, 540.0)
-            .resizable(true)
-            .always_on_top(true);
-        let result = gfx::run(
-            options,
-            Window {
-                request,
-                validation,
-                value: Zeroizing::new(String::with_capacity(65536)),
-                error: false,
-                output: shared,
-            },
-        );
-        if result.is_err() {
-            let mut validation = Validation::new(fallback_request.pattern.as_deref())?;
-            return TtyPrompt.collect(&fallback_request, &mut validation);
+        // Compact and fixed-size: a password prompt, not a form.
+        let (width, height) = window_size(request);
+        let open = |request: &Request| -> Result<(), ()> {
+            let validation = Validation::new(request.pattern.as_deref()).map_err(|_| ())?;
+            let options = WindowOptions::new(window_title(request))
+                .size(width, height)
+                .resizable(false)
+                .always_on_top(true);
+            gfx::run(
+                options,
+                Window {
+                    request: request.clone(),
+                    validation,
+                    value: Zeroizing::new(String::with_capacity(65536)),
+                    error: false,
+                    output: output.clone(),
+                },
+            )
+            .map_err(|_| ())
+        };
+        let mut opened = open(request);
+        // F5: a Wayland window can fail to open (libwayland-client missing
+        // under nix-ld). The same binary opens through XWayland, so retry
+        // there before giving up to the terminal.
+        if opened.is_err() && should_retry_over_x11() {
+            std::env::remove_var("WAYLAND_DISPLAY");
+            opened = open(request);
+        }
+        if opened.is_err() {
+            return TtyPrompt.collect(request, validation);
         }
         let answer = output.lock().map_err(|_| RequestError)?.take();
         answer
     }
+}
+
+/// A failed Wayland open is worth retrying over X11 only when both are set.
+fn should_retry_over_x11() -> bool {
+    x11_retry_possible(
+        std::env::var_os("WAYLAND_DISPLAY").as_deref(),
+        std::env::var_os("DISPLAY").as_deref(),
+    )
+}
+
+/// `true` when both `WAYLAND_DISPLAY` and `DISPLAY` are set and non-empty.
+pub fn x11_retry_possible(
+    wayland: Option<&std::ffi::OsStr>,
+    display: Option<&std::ffi::OsStr>,
+) -> bool {
+    let set = |value: Option<&std::ffi::OsStr>| value.is_some_and(|v| !v.is_empty());
+    set(wayland) && set(display)
+}
+
+/// Fixed window size in logical px: 440 wide, tall enough for the content.
+pub fn window_size(request: &Request) -> (f32, f32) {
+    let mut height = 250.0;
+    if request.hint.is_some() {
+        height += 22.0;
+    }
+    if request.pattern.is_some() {
+        height += 22.0;
+    }
+    if request.multiline {
+        height += 60.0;
+    }
+    (440.0, height)
+}
+
+/// Middle-elide to at most `max` characters so a long command or reason
+/// cannot push the field and buttons off the fixed-size window.
+pub fn elide(text: &str, max: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max {
+        return text.to_string();
+    }
+    let keep = max.saturating_sub(1);
+    let head = keep - keep / 2;
+    let tail = keep / 2;
+    let mut out: String = chars[..head].iter().collect();
+    out.push('…');
+    out.extend(&chars[chars.len() - tail..]);
+    out
 }
 
 /// The OS window title, which is what a taskbar or window switcher shows.
@@ -60,7 +117,7 @@ pub fn submit_label(request: &Request) -> &'static str {
     if request.elevation {
         "Authorize"
     } else {
-        "Store credential"
+        "Store"
     }
 }
 
@@ -82,23 +139,8 @@ struct Window {
 }
 impl App for Window {
     fn frame(&mut self, frame: &mut Frame<'_>) {
-        // Keep the fixed warning visible even with unusually long request context.
-        frame.heading(self.request.warning());
-        frame.heading(&self.request.title);
-        frame.scroll(120.0, |frame| frame.label(&self.request.message));
-        if let Some(hint) = &self.request.hint {
-            frame.label(&format!("Expected format: {hint}"));
-        }
-        if let Some(pattern) = &self.request.pattern {
-            frame.label(&format!("Must fully match: {pattern}"));
-        }
-        frame.label(&format!("Requesting process: {}", self.request.requester));
-        frame.separator();
-        frame.secret_field(&mut self.value, self.request.multiline);
-        frame.label(
-            "Type or paste here. Backspace deletes; no reveal, copy or undo. Escape cancels.",
-        );
-        if frame.events().iter().any(|event| {
+        // Escape cancels from anywhere; read it before the field draws.
+        let escape = frame.events().iter().any(|event| {
             matches!(
                 event,
                 Event::Key {
@@ -107,15 +149,38 @@ impl App for Window {
                     ..
                 }
             )
-        }) {
+        });
+        if escape {
             self.value.zeroize();
             frame.close();
             return;
         }
+        frame.heading(&elide(&self.request.title, 80));
+        // The message carries the reason and the command; bounded so the
+        // field and buttons always stay on screen.
+        frame.label(&elide(&self.request.message, 240));
+        if let Some(hint) = &self.request.hint {
+            frame.label(&format!("Expected format: {}", elide(hint, 80)));
+        }
+        if let Some(pattern) = &self.request.pattern {
+            frame.label(&format!("Must fully match: {}", elide(pattern, 80)));
+        }
+        let input = frame.secret_input(&mut self.value, self.request.multiline);
         if self.error {
             frame.label(FORMAT_ERROR);
         }
-        if frame.button(submit_label(&self.request)) {
+        let mut submit = input.submitted;
+        let mut cancel = false;
+        frame.horizontal(|frame| {
+            cancel = frame.button("Cancel");
+            submit |= frame.button(submit_label(&self.request));
+        });
+        if cancel {
+            self.value.zeroize();
+            frame.close();
+            return;
+        }
+        if submit {
             if self.submit() {
                 frame.close();
             } else {
@@ -123,11 +188,7 @@ impl App for Window {
                 frame.request_repaint();
             }
         }
-        if frame.button("Cancel") {
-            self.value.zeroize();
-            frame.close();
-        }
-        frame.separator();
+        // One short line of required security text.
         frame.label(self.request.warning());
     }
 }
