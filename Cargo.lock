@@ -1577,8 +1577,9 @@ dependencies = [
 
 [[package]]
 name = "kernal-api"
-version = "0.1.47"
-source = "git+https://github.com/forge-ci/kernal-api?rev=bffa479#bffa479403ae62867ea2952fd18fd66f5e634cba"
+version = "0.1.48"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "97cc78a92f4ecfb24118484cbe2f3c817be6420546b391976273062a8d04dc0f"
 dependencies = [
  "blake3",
  "eframe",
