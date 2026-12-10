@@ -81,6 +81,27 @@ Successful delivery registers only the title and sink location in
 returns the credential. A failed catalog update reports `failed` even if delivery
 already succeeded; inspect the destination before retrying.
 
+### Session mode: verify in place over a private descriptor
+
+```sh
+lokr request --session [--fd N | --fd READ,WRITE]
+```
+
+A caller that checks the secret itself, such as `clud sudo` handing it to
+`sudo -S`, starts one session per authentication. It passes a socketpair end
+as fd 3, or two pipe handles on Windows. lokr sends `submit` followed by the
+secret as raw bytes in its own frame. The caller answers `rejected`,
+`accepted`, `downgraded` or `failed`. A wrong password is retried in the same
+window. The secret never reaches a file, argv, the environment or stdout.
+Status events (`mapped`, `first_frame_ms`, `focused`, `field_focused`,
+`banner`) report whether the OS gave the window keyboard focus. When it did
+not, the window shows `Click this window to type your password` and draws no
+caret. Exit codes: 0 accepted, 3 cancelled, 4 deadline, 1 failed, 5 no prompt
+possible.
+
+The wire format, every message, the fd setup per platform and the focus
+behaviour per platform are specified in [docs/protocol.md](docs/protocol.md).
+
 ### MCP
 
 ```text

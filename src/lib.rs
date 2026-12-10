@@ -2,10 +2,14 @@
 //! return names and locations only; credential requests return only a status.
 
 mod daemon;
+pub mod dialog;
 mod mcp;
+pub mod protocol;
 pub mod request;
 pub mod request_ui;
 mod scan;
+pub mod session;
+pub mod session_ui;
 
 pub use daemon::{catalog_path, ensure_daemon, load_catalog, run_daemon};
 pub use mcp::{handle_message, serve_stdio, ServerOptions};
