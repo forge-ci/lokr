@@ -167,6 +167,11 @@ impl Dialog {
         self.out.push(Outgoing::Status(Status::FirstFrameMs(ms)));
     }
 
+    /// What the OS last said about window activation (`None` before any report).
+    pub fn window_active(&self) -> Option<bool> {
+        self.window_focused
+    }
+
     /// The OS activated (`true`) or deactivated the window.
     pub fn window_focus(&mut self, focused: bool) {
         self.window_focused = Some(focused);

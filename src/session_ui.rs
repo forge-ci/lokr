@@ -10,9 +10,6 @@ use zeroize::{Zeroize, Zeroizing};
 
 /// How often the window wakes to read caller messages and the clock.
 const POLL: Duration = Duration::from_millis(100);
-/// A second activation request, for window managers that ignore a request
-/// made before the window is mapped.
-const REFOCUS_AT_SECS: f64 = 0.3;
 
 /// A window can be attempted (Linux needs a display; others always can).
 pub fn has_display() -> bool {
@@ -34,7 +31,6 @@ struct SessionWindow {
     value: Zeroizing<String>,
     start: Instant,
     frames: u64,
-    refocused: bool,
 }
 
 /// Show the dialog until it finishes. On failure to open any window, hands
@@ -60,7 +56,6 @@ pub fn run_window(
                 value: Zeroizing::new(String::with_capacity(65536)),
                 start,
                 frames: 0,
-                refocused: false,
             },
         )
     };
@@ -148,11 +143,12 @@ impl App for SessionWindow {
         };
         self.frames += 1;
         if self.frames == 1 {
+            // Activation itself is requested at window creation: eframe hands
+            // XDG_ACTIVATION_TOKEN / DESKTOP_STARTUP_ID to the compositor.
+            // An explicit request (X11 _NET_ACTIVE_WINDOW, Win32
+            // SetForegroundWindow, macOS activate) needs kernal-api 0.1.49
+            // (forge-ci/kernal-api#752).
             dialog.mapped(now);
-            frame.request_focus();
-        } else if !self.refocused && now >= REFOCUS_AT_SECS {
-            self.refocused = true;
-            frame.request_focus();
         }
         loop {
             match rx.try_recv() {
@@ -184,9 +180,10 @@ impl App for SessionWindow {
             self.value.zeroize();
             dialog.cancel();
         }
-        if dialog.take_attention_request() {
-            frame.request_attention();
-        }
+        // The attention request (flash / bounce / urgency) lands with
+        // kernal-api 0.1.49; until then the banner and clud's own
+        // notification carry R5.
+        let _ = dialog.take_attention_request();
         if dialog.outcome().is_none() {
             draw(frame, dialog, &mut self.value);
         }
@@ -252,8 +249,11 @@ fn draw(frame: &mut Frame<'_>, dialog: &mut Dialog, value: &mut Zeroizing<String
     frame.label(&label);
     let accepts = dialog.accepts_input();
     let shortcut = duration_shortcut(frame.events());
-    let input = frame.enabled(accepts, |frame| {
-        frame.secret_input_labelled(&label, value, open.multiline)
+    // A window the OS has not activated cannot take keys; its field is drawn
+    // disabled so it shows no caret (R5) until one click activates it.
+    let active = dialog.window_active() != Some(false);
+    let input = frame.enabled(accepts && active, |frame| {
+        frame.secret_input(value, open.multiline)
     });
     // Alt+N also arrives as the text "N": the shortcut must not type a digit.
     if let Some(index) = shortcut {
@@ -265,7 +265,7 @@ fn draw(frame: &mut Frame<'_>, dialog: &mut Dialog, value: &mut Zeroizing<String
             dialog.select_duration(index);
         }
     }
-    dialog.field_focus(input.focused);
+    dialog.field_focus(accepts && dialog.window_active() == Some(true));
     if input.changed {
         dialog.edited();
     }

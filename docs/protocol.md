@@ -143,23 +143,27 @@ lokr  -> J {"type":"closed"}                       (exit 0)
 
 ## Focus per platform
 
-lokr asks for activation on the first frame and again 0.3 s later. The OS
-decides whether to grant it.
+The OS decides whether a window gets focus. lokr reports what happened
+through the `focused` and `banner` events, and every platform has the same
+fallback (R5): `focused:false`, the "Click this window to type your password"
+banner, and a field that is drawn inactive with no caret. One click activates
+the window, and the field then has focus with a blinking caret.
 
-| Platform | What lokr does | If refused |
+| Platform | lokr 0.1.3 | Planned for kernal-api 0.1.49 (forge-ci/kernal-api#752) |
 |---|---|---|
-| Wayland | Uses `XDG_ACTIVATION_TOKEN` (or `DESKTOP_STARTUP_ID`) from its environment when the window is created, then clears the variable. Pass a token through if clud inherited one. Wayland has no other way to take focus. | `focused:false`, banner, xdg-activation attention request |
-| X11 | `_NET_ACTIVE_WINDOW` request; `DESKTOP_STARTUP_ID` when present | urgency hint, banner |
-| Windows | The foreground-lock workaround, then `SetForegroundWindow`. The caller should call `AllowSetForegroundWindow(child_pid)` before spawning. | `FlashWindowEx`, banner |
-| macOS | `activateIgnoringOtherApps` and `makeKeyAndOrderFront` | Dock bounce (critical attention request), banner |
+| Wayland | When the window is created, eframe reads `XDG_ACTIVATION_TOKEN` (or `DESKTOP_STARTUP_ID`) from the environment, applies it and then clears it. Pass a token through if clud inherited one. Wayland offers no other way to take focus. | adds an xdg-activation attention request when focus is refused |
+| X11 | `DESKTOP_STARTUP_ID` when present; always-on-top | adds a `_NET_ACTIVE_WINDOW` request and the urgency hint |
+| Windows | always-on-top only. The caller should still call `AllowSetForegroundWindow(child_pid)` before spawning. | adds the foreground-lock workaround and `SetForegroundWindow`, with `FlashWindowEx` when refused |
+| macOS | always-on-top (floating) only | adds `activateIgnoringOtherApps` and `makeKeyAndOrderFront`, with a Dock bounce when refused |
 
-The window is always-on-top on every platform. While the window is inactive,
-the field draws no caret. The first click activates the window, and the field
-then has focus with a blinking caret.
+The protocol does not change when the kernal-api 0.1.49 additions land. Only
+the share of sessions that report `focused:true` changes.
 
 ## Accessibility
 
-The field is exposed through AccessKit as a password input named by its
-label (`Password for alice`), with no value. The masked dots are painted, not
-labelled, so no node carries the secret or its length. The headline, error
-lines and banner are ordinary text nodes.
+lokr 0.1.3 builds on kernal-api 0.1.48, whose eframe has no AccessKit, so
+screen readers do not see the window. With kernal-api 0.1.49
+(forge-ci/kernal-api#752) the field becomes an AccessKit password input named
+by its label (`Password for alice`), with no value. The masked dots are
+painted rather than labelled, so no node carries the secret or its length.
+The headline, error lines and banner are ordinary text nodes.
