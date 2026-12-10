@@ -14,6 +14,22 @@ fn main() {
         );
         return;
     }
+    if command == "request" && args.get(1).map(String::as_str) == Some("--session") {
+        let code = match lokr::session::parse_args(&args[1..]) {
+            Ok((read, write)) => match lokr::session::Channel::adopt(read, write) {
+                Some(channel) => lokr::session::run(channel),
+                None => {
+                    eprintln!("lokr: --session needs an open descriptor (default fd 3)");
+                    lokr::session::UNAVAILABLE
+                }
+            },
+            Err(_) => {
+                eprintln!("usage: lokr request --session [--fd N | --fd READ,WRITE]");
+                2
+            }
+        };
+        std::process::exit(code);
+    }
     if command == "request" {
         let status = match lokr::request::Request::parse(args.into_iter().skip(1).collect()) {
             Ok(request) => lokr::request::execute(&request, &mut lokr::request_ui::SystemPrompt),
