@@ -656,3 +656,55 @@ fn focus_grace_counts_from_the_first_frame_not_process_start() {
     dialog.tick(0.9 + FOCUS_GRACE_SECS + 0.01);
     assert!(dialog.banner);
 }
+
+/// `--fd stdio` (the Windows caller's route): hello, `open`, then -- in test
+/// mode -- `unavailable` and exit 5, all over the child's stdin and stdout.
+#[test]
+fn binary_speaks_the_protocol_over_stdio() {
+    use std::io::Write;
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_lokr"))
+        .args(["request", "--session", "--fd", "stdio"])
+        .env("LOKR_TEST_MODE", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let Some(Frame::Json(hello)) = protocol::read_frame(&mut stdout).unwrap() else {
+        panic!("expected hello");
+    };
+    assert_eq!(outgoing_from_json(hello).unwrap(), Outgoing::Hello);
+    let mut consent = open(Kind::Consent);
+    consent.deadline_secs = Some(5);
+    let mut wire = Vec::new();
+    protocol::write_json(&mut wire, &Incoming::Open(Box::new(consent)).to_json()).unwrap();
+    stdin.write_all(&wire).unwrap();
+    stdin.flush().unwrap();
+    let Some(Frame::Json(reply)) = protocol::read_frame(&mut stdout).unwrap() else {
+        panic!("expected unavailable");
+    };
+    assert!(matches!(
+        outgoing_from_json(reply).unwrap(),
+        Outgoing::Unavailable { .. }
+    ));
+    drop(stdin);
+    assert_eq!(child.wait().unwrap().code(), Some(5));
+}
+
+#[test]
+fn stdio_is_recognized_as_a_descriptor_spec() {
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(lokr::session::wants_stdio(&args(&[
+        "--session",
+        "--fd",
+        "stdio"
+    ])));
+    assert!(!lokr::session::wants_stdio(&args(&[
+        "--session",
+        "--fd",
+        "3"
+    ])));
+    assert!(!lokr::session::wants_stdio(&args(&["--session"])));
+}

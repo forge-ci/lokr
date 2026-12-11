@@ -71,7 +71,40 @@ fn adopt(raw: u64) -> Option<File> {
     Some(unsafe { File::from_raw_handle(raw as usize as RawHandle) })
 }
 
+/// `--session --fd stdio`: the caller passed the channel as lokr's own stdin
+/// (read) and stdout (write). This is how a Windows caller whose process
+/// spawner inherits only the three standard handles reaches lokr; nothing
+/// else in session mode writes to stdout.
+pub fn wants_stdio(args: &[String]) -> bool {
+    args.windows(2)
+        .any(|pair| pair[0] == "--fd" && pair[1].trim() == "stdio")
+}
+
 impl Channel {
+    /// Adopt stdin as the read end and stdout as the write end.
+    pub fn adopt_stdio() -> Option<Self> {
+        #[cfg(unix)]
+        let (reader, writer) = {
+            use std::os::fd::AsFd;
+            (
+                std::io::stdin().as_fd().try_clone_to_owned().ok()?,
+                std::io::stdout().as_fd().try_clone_to_owned().ok()?,
+            )
+        };
+        #[cfg(windows)]
+        let (reader, writer) = {
+            use std::os::windows::io::AsHandle;
+            (
+                std::io::stdin().as_handle().try_clone_to_owned().ok()?,
+                std::io::stdout().as_handle().try_clone_to_owned().ok()?,
+            )
+        };
+        Some(Self {
+            reader: File::from(reader),
+            writer: Arc::new(Mutex::new(File::from(writer))),
+        })
+    }
+
     pub fn adopt(read: u64, write: Option<u64>) -> Option<Self> {
         let reader = adopt(read)?;
         let writer = match write {

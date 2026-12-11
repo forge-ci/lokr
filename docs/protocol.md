@@ -14,13 +14,20 @@ unchanged.
 ## Starting a session
 
 ```
-lokr request --session [--fd N | --fd READ,WRITE]
+lokr request --session [--fd N | --fd READ,WRITE | --fd stdio]
 ```
 
 | Platform | What the caller sets up |
 |---|---|
 | Linux, macOS | `socketpair(AF_UNIX, SOCK_STREAM)`. Install one end in the child as fd 3 without `FD_CLOEXEC` (for example `dup2(end, 3)` in `pre_exec`). `--fd 3` is the default. Close your copy of the child's end after spawning. |
 | Windows | Two anonymous pipes (`CreatePipe`), with the child's ends made inheritable and passed with `STARTUPINFOEX` / `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`. Pass `--fd R,W`: `R` is the HANDLE value lokr reads from, `W` the one it writes to, in decimal. Two handles are required on Windows: synchronous I/O on a single pipe handle serializes reads and writes. |
+
+`--fd stdio` (lokr 0.1.4+) reads the protocol from lokr's stdin and writes it
+to lokr's stdout, which nothing else in session mode writes to. It is for
+callers whose process spawner inherits only the three standard handles, such
+as clud on Windows, where `running-process` passes an explicit
+`PROC_THREAD_ATTRIBUTE_HANDLE_LIST` of stdio only. Pass the two pipe ends as
+the child's stdin and stdout.
 
 `--fd R,W` also works on Unix with two pipes. lokr only adopts a Unix
 descriptor that is open and greater than 2. stdin, stdout and stderr carry
