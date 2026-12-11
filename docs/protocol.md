@@ -14,13 +14,20 @@ unchanged.
 ## Starting a session
 
 ```
-lokr request --session [--fd N | --fd READ,WRITE]
+lokr request --session [--fd N | --fd READ,WRITE | --fd stdio]
 ```
 
 | Platform | What the caller sets up |
 |---|---|
 | Linux, macOS | `socketpair(AF_UNIX, SOCK_STREAM)`. Install one end in the child as fd 3 without `FD_CLOEXEC` (for example `dup2(end, 3)` in `pre_exec`). `--fd 3` is the default. Close your copy of the child's end after spawning. |
 | Windows | Two anonymous pipes (`CreatePipe`), with the child's ends made inheritable and passed with `STARTUPINFOEX` / `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`. Pass `--fd R,W`: `R` is the HANDLE value lokr reads from, `W` the one it writes to, in decimal. Two handles are required on Windows: synchronous I/O on a single pipe handle serializes reads and writes. |
+
+`--fd stdio` (lokr 0.1.4+) reads the protocol from lokr's stdin and writes it
+to lokr's stdout, which nothing else in session mode writes to. It is for
+callers whose process spawner inherits only the three standard handles, such
+as clud on Windows, where `running-process` passes an explicit
+`PROC_THREAD_ATTRIBUTE_HANDLE_LIST` of stdio only. Pass the two pipe ends as
+the child's stdin and stdout.
 
 `--fd R,W` also works on Unix with two pipes. lokr only adopts a Unix
 descriptor that is open and greater than 2. stdin, stdout and stderr carry
@@ -55,7 +62,7 @@ Every frame is a 5-byte header, then the payload:
 |---|---|---|
 | `hello` | `protocol` (int, `1`), `version` (lokr version string) | First frame, sent before anything is read. |
 | `status` | `event`, plus per event below | Window and focus reports (spec 5.2). They carry no key events and no length information. |
-| `submit` | `duration_id` (string or `null`) | The user pressed Enter or the primary button. **Exactly one `S` frame follows.** `duration_id` is the selected enabled duration's `id`, or `null` if `open` offered none. |
+| `submit` | `duration_id` (string or `null`) | The user pressed Enter or the primary button. **Exactly one `S` frame follows** (empty for `consent`). `duration_id` is the selected enabled duration's `id`, or `null` if `open` offered none. |
 | `cancelled` | none | Escape, Cancel or the window's close button. lokr exits 3. |
 | `timeout` | none | `deadline_secs` passed with no answer. lokr exits 4. |
 | `closed` | none | The window closed after a terminal verdict: `accepted`; `downgraded` acknowledged or timed out after 6 s; `failed` or exhausted acknowledged with Close. |
@@ -69,7 +76,7 @@ Every frame is a 5-byte header, then the payload:
 | `first_frame_ms` | `ms` (int) | Time from window start to the first frame. Sent right after `mapped`. |
 | `focused` | `focused` (bool) | The OS activated (`true`) or deactivated (`false`) the window. If no activation has arrived 1 s after `mapped`, lokr sends `focused: false`. Sent again on every change. |
 | `banner` | `shown` (bool) | The "Click this window to type your password" banner appeared or went away. It is shown exactly while the window is known not to be focused after the 1 s grace period. When it first appears, lokr also asks the OS for attention (taskbar flash, Dock bounce, urgency hint or Wayland attention request). |
-| `field_focused` | none | The password field holds keyboard focus in an active window, so a caret is drawn and typing reaches it. Sent on each transition to focused. |
+| `field_focused` | none | The password field holds keyboard focus in an active window, so a caret is drawn and typing reaches it. For `consent` (no field): the window is active, so Enter reaches `Continue`. Sent on each transition to focused. |
 
 A caller should raise its desktop notification and terminal bell on
 `focused: false` (spec R5). It should not treat that as an error, because one
@@ -90,7 +97,7 @@ click on the window gives it focus.
 
 | Field | Type | Default | Shown as |
 |---|---|---|---|
-| `kind` | `"elevation"` or `"secret"` | required | Elevation shows the duration picker and `Authorize`. Secret shows `Store`. |
+| `kind` | `"elevation"`, `"consent"` or `"secret"` | required | Elevation shows the password field, the duration picker and `Authorize`. Consent (protocol 1, lokr 0.1.4+) shows the same headline, command, reason and picker with **no field** and `Continue`: Enter continues, Escape cancels, and the `S` frame after `submit` is empty. The OS then asks for the credential itself (Windows UAC, talos-hq/clud#3121 section 6.2); while the caller waits for it the window shows `Waiting for the system to confirm...`. Secret shows `Store`. |
 | `title` | string | `clud needs administrator access` for elevation | The headline. The caller writes it; the agent never does. |
 | `command` | string | none | `Run as root on <host>:` and the command, middle-elided. |
 | `host` | string | `this computer` | |

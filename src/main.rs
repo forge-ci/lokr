@@ -15,17 +15,26 @@ fn main() {
         return;
     }
     if command == "request" && args.get(1).map(String::as_str) == Some("--session") {
-        let code = match lokr::session::parse_args(&args[1..]) {
-            Ok((read, write)) => match lokr::session::Channel::adopt(read, write) {
+        let code = if lokr::session::wants_stdio(&args[1..]) {
+            match lokr::session::Channel::adopt_stdio() {
                 Some(channel) => lokr::session::run(channel),
-                None => {
-                    eprintln!("lokr: --session needs an open descriptor (default fd 3)");
-                    lokr::session::UNAVAILABLE
+                None => lokr::session::UNAVAILABLE,
+            }
+        } else {
+            match lokr::session::parse_args(&args[1..]) {
+                Ok((read, write)) => match lokr::session::Channel::adopt(read, write) {
+                    Some(channel) => lokr::session::run(channel),
+                    None => {
+                        eprintln!("lokr: --session needs an open descriptor (default fd 3)");
+                        lokr::session::UNAVAILABLE
+                    }
+                },
+                Err(_) => {
+                    eprintln!(
+                        "usage: lokr request --session [--fd N | --fd READ,WRITE | --fd stdio]"
+                    );
+                    2
                 }
-            },
-            Err(_) => {
-                eprintln!("usage: lokr request --session [--fd N | --fd READ,WRITE]");
-                2
             }
         };
         std::process::exit(code);

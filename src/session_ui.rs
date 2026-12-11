@@ -1,5 +1,6 @@
 //! The session window: draws [`Dialog`]'s view model and forwards events.
 use crate::dialog::{Dialog, Outcome, Phase, Severity};
+use crate::protocol::Kind;
 use crate::request_ui::{elide, x11_retry_possible};
 use crate::session::{Inbound, Writer};
 use kernal_api::gfx::{self, App, Event, Frame, Key, TextRole, TextStyle, WindowOptions};
@@ -89,18 +90,14 @@ pub fn run_window(
 }
 
 fn window_title(shared: &Shared) -> &'static str {
-    let elevation = shared
+    let kind = shared
         .lock()
         .ok()
-        .and_then(|s| {
-            s.as_ref()
-                .map(|(d, _)| d.open.kind == crate::protocol::Kind::Elevation)
-        })
-        .unwrap_or(false);
-    if elevation {
-        "lokr — administrator (sudo) password"
-    } else {
-        "lokr — credential request"
+        .and_then(|s| s.as_ref().map(|(d, _)| d.open.kind));
+    match kind {
+        Some(Kind::Elevation) => "lokr — administrator (sudo) password",
+        Some(Kind::Consent) => "lokr — administrator access",
+        _ => "lokr — credential request",
     }
 }
 
@@ -126,6 +123,10 @@ fn window_size(shared: &Shared) -> (f32, f32) {
     }
     if open.multiline {
         height += 60.0;
+    }
+    if !dialog.has_field() {
+        // No field label and no field.
+        height -= 50.0;
     }
     (440.0, height)
 }
@@ -245,16 +246,25 @@ fn draw(frame: &mut Frame<'_>, dialog: &mut Dialog, value: &mut Zeroizing<String
     if dialog.banner {
         frame.status(dialog.banner_text(), TextRole::Warning);
     }
-    let label = dialog.field_label();
-    frame.label(&label);
     let accepts = dialog.accepts_input();
     let shortcut = duration_shortcut(frame.events());
     // A window the OS has not activated cannot take keys; its field is drawn
     // disabled so it shows no caret (R5) until one click activates it.
     let active = dialog.window_active() != Some(false);
-    let input = frame.enabled(accepts && active, |frame| {
-        frame.secret_input(value, open.multiline)
-    });
+    let input = if dialog.has_field() {
+        let label = dialog.field_label();
+        frame.label(&label);
+        frame.enabled(accepts && active, |frame| {
+            frame.secret_input(value, open.multiline)
+        })
+    } else {
+        // Consent: no text target, so Enter anywhere in the active window
+        // is the primary action (R3). Tab onto Cancel then Enter clicks
+        // Cancel, which wins below.
+        let mut input = gfx::SecretInput::default();
+        input.submitted = accepts && active && plain_enter(frame.events());
+        input
+    };
     // Alt+N also arrives as the text "N": the shortcut must not type a digit.
     if let Some(index) = shortcut {
         let digit = char::from(b'1' + index as u8);
@@ -277,7 +287,7 @@ fn draw(frame: &mut Frame<'_>, dialog: &mut Dialog, value: &mut Zeroizing<String
         frame.status(&line, role);
     }
     if dialog.phase == Phase::Verifying {
-        frame.status("Checking...", TextRole::Accent);
+        frame.status(dialog.verifying_text(), TextRole::Accent);
     }
     if let Some(left) = dialog.closing_in() {
         frame.status(&format!("Closing in {left} s"), TextRole::Warning);
@@ -307,10 +317,9 @@ fn draw(frame: &mut Frame<'_>, dialog: &mut Dialog, value: &mut Zeroizing<String
         }
     }
     let footer = open.footer.clone().unwrap_or_else(|| match open.kind {
-        crate::protocol::Kind::Elevation => {
-            "The password goes only to sudo. clud never stores it.".into()
-        }
-        crate::protocol::Kind::Secret => "The value goes only to the requesting program.".into(),
+        Kind::Elevation => "The password goes only to sudo. clud never stores it.".into(),
+        Kind::Secret => "The value goes only to the requesting program.".into(),
+        Kind::Consent => "The system asks you to confirm next. clud never sees a password.".into(),
     });
     frame.styled_label(&footer, small(TextRole::Secondary));
     if let Some(requester) = &open.requester {
@@ -327,6 +336,21 @@ fn draw(frame: &mut Frame<'_>, dialog: &mut Dialog, value: &mut Zeroizing<String
     } else if submit && accepts {
         dialog.submit(crate::protocol::take_secret(value));
     }
+}
+
+/// Enter (main or keypad) with no modifier pressed this frame.
+fn plain_enter(events: &[Event]) -> bool {
+    events.iter().any(|event| {
+        matches!(
+            event,
+            Event::Key {
+                key: Key::Enter,
+                pressed: true,
+                modifiers,
+                ..
+            } if !(modifiers.alt || modifiers.ctrl || modifiers.command || modifiers.shift)
+        )
+    })
 }
 
 /// Alt+1..4 (Cmd+1..4 on macOS) pressed this frame selects a duration from

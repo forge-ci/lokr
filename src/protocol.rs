@@ -107,6 +107,10 @@ pub fn write_secret(writer: &mut impl Write, secret: &[u8]) -> io::Result<()> {
 pub enum Kind {
     Elevation,
     Secret,
+    /// Elevation without a password field (Windows: UAC collects the
+    /// credential on the secure desktop after the caller's `Continue`).
+    /// `submit` is still followed by one `S` frame, which is empty.
+    Consent,
 }
 
 /// One option of the duration picker.
@@ -360,10 +364,11 @@ fn parse_open(map: &BTreeMap<String, Value>) -> Result<Open, &'static str> {
     let kind = match string(map, "kind")?.as_deref() {
         Some("elevation") => Kind::Elevation,
         Some("secret") => Kind::Secret,
-        _ => return Err("kind must be elevation or secret"),
+        Some("consent") => Kind::Consent,
+        _ => return Err("kind must be elevation, consent or secret"),
     };
     let title = string(map, "title")?.unwrap_or_else(|| match kind {
-        Kind::Elevation => "clud needs administrator access".into(),
+        Kind::Elevation | Kind::Consent => "clud needs administrator access".into(),
         Kind::Secret => "A value is requested".into(),
     });
     let mut durations = Vec::new();
@@ -411,6 +416,7 @@ fn open_json(open: &Open) -> Value {
             text(match open.kind {
                 Kind::Elevation => "elevation",
                 Kind::Secret => "secret",
+                Kind::Consent => "consent",
             }),
         ),
         ("title", text(open.title.clone())),

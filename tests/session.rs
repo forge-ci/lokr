@@ -261,6 +261,70 @@ fn inline_retry_keeps_one_window_until_accepted() {
 }
 
 #[test]
+fn consent_has_no_field_and_submits_an_empty_secret_frame() {
+    let mut dialog = Dialog::new(open(Kind::Consent));
+    assert!(!dialog.has_field());
+    assert_eq!(dialog.primary_label(), "Continue");
+    dialog.mapped(0.05);
+    dialog.window_focus(true);
+    dialog.select_duration(1);
+    // Whatever the window hands over is discarded: consent never carries a secret.
+    dialog.submit(secret("stray"));
+    let (messages, secrets) = sent(&mut dialog);
+    assert_eq!(
+        messages,
+        vec![Outgoing::Submit {
+            duration_id: Some("1h".into())
+        }]
+    );
+    assert_eq!(
+        secrets,
+        vec![Vec::<u8>::new()],
+        "exactly one, empty, S frame"
+    );
+    assert_eq!(dialog.phase, Phase::Verifying);
+    assert_eq!(
+        dialog.verifying_text(),
+        "Waiting for the system to confirm..."
+    );
+    // The OS prompt was declined: the caller reports it, Close exits 1.
+    dialog.message(Incoming::Failed {
+        reason: "Windows did not grant administrator access. Nothing was run.".into(),
+    });
+    dialog.acknowledge();
+    assert_eq!(dialog.outcome(), Some(Outcome::Failed));
+
+    let mut dialog = Dialog::new(open(Kind::Consent));
+    dialog.submit(secret(""));
+    assert_eq!(
+        sent(&mut dialog).0.len(),
+        1,
+        "an empty consent still submits"
+    );
+    dialog.message(Incoming::Accepted);
+    assert_eq!(dialog.outcome(), Some(Outcome::Accepted));
+}
+
+#[test]
+fn consent_kind_round_trips_on_the_wire() {
+    let mut wire = Vec::new();
+    let mut consent = open(Kind::Consent);
+    consent.account = None;
+    protocol::write_json(
+        &mut wire,
+        &Incoming::Open(Box::new(consent.clone())).to_json(),
+    )
+    .unwrap();
+    let Some(Frame::Json(value)) = protocol::read_frame(&mut wire.as_slice()).unwrap() else {
+        panic!("expected a JSON frame");
+    };
+    assert_eq!(
+        Incoming::from_json(value).unwrap(),
+        Incoming::Open(Box::new(consent))
+    );
+}
+
+#[test]
 fn three_rejections_end_exhausted_with_exit_1() {
     let mut dialog = Dialog::new(open(Kind::Elevation));
     dialog.submit(secret("a"));
@@ -591,4 +655,56 @@ fn focus_grace_counts_from_the_first_frame_not_process_start() {
     assert!(!dialog.banner);
     dialog.tick(0.9 + FOCUS_GRACE_SECS + 0.01);
     assert!(dialog.banner);
+}
+
+/// `--fd stdio` (the Windows caller's route): hello, `open`, then -- in test
+/// mode -- `unavailable` and exit 5, all over the child's stdin and stdout.
+#[test]
+fn binary_speaks_the_protocol_over_stdio() {
+    use std::io::Write;
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_lokr"))
+        .args(["request", "--session", "--fd", "stdio"])
+        .env("LOKR_TEST_MODE", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let Some(Frame::Json(hello)) = protocol::read_frame(&mut stdout).unwrap() else {
+        panic!("expected hello");
+    };
+    assert_eq!(outgoing_from_json(hello).unwrap(), Outgoing::Hello);
+    let mut consent = open(Kind::Consent);
+    consent.deadline_secs = Some(5);
+    let mut wire = Vec::new();
+    protocol::write_json(&mut wire, &Incoming::Open(Box::new(consent)).to_json()).unwrap();
+    stdin.write_all(&wire).unwrap();
+    stdin.flush().unwrap();
+    let Some(Frame::Json(reply)) = protocol::read_frame(&mut stdout).unwrap() else {
+        panic!("expected unavailable");
+    };
+    assert!(matches!(
+        outgoing_from_json(reply).unwrap(),
+        Outgoing::Unavailable { .. }
+    ));
+    drop(stdin);
+    assert_eq!(child.wait().unwrap().code(), Some(5));
+}
+
+#[test]
+fn stdio_is_recognized_as_a_descriptor_spec() {
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(lokr::session::wants_stdio(&args(&[
+        "--session",
+        "--fd",
+        "stdio"
+    ])));
+    assert!(!lokr::session::wants_stdio(&args(&[
+        "--session",
+        "--fd",
+        "3"
+    ])));
+    assert!(!lokr::session::wants_stdio(&args(&["--session"])));
 }

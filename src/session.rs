@@ -71,7 +71,40 @@ fn adopt(raw: u64) -> Option<File> {
     Some(unsafe { File::from_raw_handle(raw as usize as RawHandle) })
 }
 
+/// `--session --fd stdio`: the caller passed the channel as lokr's own stdin
+/// (read) and stdout (write). This is how a Windows caller whose process
+/// spawner inherits only the three standard handles reaches lokr; nothing
+/// else in session mode writes to stdout.
+pub fn wants_stdio(args: &[String]) -> bool {
+    args.windows(2)
+        .any(|pair| pair[0] == "--fd" && pair[1].trim() == "stdio")
+}
+
 impl Channel {
+    /// Adopt stdin as the read end and stdout as the write end.
+    pub fn adopt_stdio() -> Option<Self> {
+        #[cfg(unix)]
+        let (reader, writer) = {
+            use std::os::fd::AsFd;
+            (
+                std::io::stdin().as_fd().try_clone_to_owned().ok()?,
+                std::io::stdout().as_fd().try_clone_to_owned().ok()?,
+            )
+        };
+        #[cfg(windows)]
+        let (reader, writer) = {
+            use std::os::windows::io::AsHandle;
+            (
+                std::io::stdin().as_handle().try_clone_to_owned().ok()?,
+                std::io::stdout().as_handle().try_clone_to_owned().ok()?,
+            )
+        };
+        Some(Self {
+            reader: File::from(reader),
+            writer: Arc::new(Mutex::new(File::from(writer))),
+        })
+    }
+
     pub fn adopt(read: u64, write: Option<u64>) -> Option<Self> {
         let reader = adopt(read)?;
         let writer = match write {
@@ -215,7 +248,9 @@ fn tty_loop(dialog: &mut Dialog, rx: &mpsc::Receiver<Inbound>, writer: &Writer) 
     if let Some(reason) = &open.reason {
         let _ = writeln!(tty, "Reason given by the agent: \"{reason}\"");
     }
-    let _ = writeln!(tty, "Submit an empty input to cancel.");
+    if dialog.has_field() {
+        let _ = writeln!(tty, "Submit an empty input to cancel.");
+    }
     if !open.durations.is_empty() {
         let _ = writeln!(
             tty,
@@ -233,9 +268,14 @@ fn tty_loop(dialog: &mut Dialog, rx: &mpsc::Receiver<Inbound>, writer: &Writer) 
             for (line, _) in &dialog.error {
                 let _ = writeln!(tty, "{line}");
             }
-            let prompt = format!("{}: ", dialog.field_label());
+            let consent = !dialog.has_field();
+            let prompt = if consent {
+                "Press Enter to continue, or type n and Enter to cancel: ".to_owned()
+            } else {
+                format!("{}: ", dialog.field_label())
+            };
             let line = Zeroizing::new(rpassword::prompt_password(prompt).ok()?);
-            if line.is_empty() {
+            if line.is_empty() != consent {
                 dialog.cancel();
             } else {
                 // The TTY cannot show a picker; the first option is the safe one.

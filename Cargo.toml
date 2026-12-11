@@ -1,6 +1,6 @@
 [package]
 name = "lokr"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 rust-version = "1.95.0"
 description = "Local secrets catalog for AI agents: shows which keys exist and where, never their values."
