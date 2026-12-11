@@ -215,7 +215,9 @@ fn tty_loop(dialog: &mut Dialog, rx: &mpsc::Receiver<Inbound>, writer: &Writer) 
     if let Some(reason) = &open.reason {
         let _ = writeln!(tty, "Reason given by the agent: \"{reason}\"");
     }
-    let _ = writeln!(tty, "Submit an empty input to cancel.");
+    if dialog.has_field() {
+        let _ = writeln!(tty, "Submit an empty input to cancel.");
+    }
     if !open.durations.is_empty() {
         let _ = writeln!(
             tty,
@@ -233,9 +235,14 @@ fn tty_loop(dialog: &mut Dialog, rx: &mpsc::Receiver<Inbound>, writer: &Writer) 
             for (line, _) in &dialog.error {
                 let _ = writeln!(tty, "{line}");
             }
-            let prompt = format!("{}: ", dialog.field_label());
+            let consent = !dialog.has_field();
+            let prompt = if consent {
+                "Press Enter to continue, or type n and Enter to cancel: ".to_owned()
+            } else {
+                format!("{}: ", dialog.field_label())
+            };
             let line = Zeroizing::new(rpassword::prompt_password(prompt).ok()?);
-            if line.is_empty() {
+            if line.is_empty() != consent {
                 dialog.cancel();
             } else {
                 // The TTY cannot show a picker; the first option is the safe one.

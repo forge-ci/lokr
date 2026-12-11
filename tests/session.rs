@@ -261,6 +261,70 @@ fn inline_retry_keeps_one_window_until_accepted() {
 }
 
 #[test]
+fn consent_has_no_field_and_submits_an_empty_secret_frame() {
+    let mut dialog = Dialog::new(open(Kind::Consent));
+    assert!(!dialog.has_field());
+    assert_eq!(dialog.primary_label(), "Continue");
+    dialog.mapped(0.05);
+    dialog.window_focus(true);
+    dialog.select_duration(1);
+    // Whatever the window hands over is discarded: consent never carries a secret.
+    dialog.submit(secret("stray"));
+    let (messages, secrets) = sent(&mut dialog);
+    assert_eq!(
+        messages,
+        vec![Outgoing::Submit {
+            duration_id: Some("1h".into())
+        }]
+    );
+    assert_eq!(
+        secrets,
+        vec![Vec::<u8>::new()],
+        "exactly one, empty, S frame"
+    );
+    assert_eq!(dialog.phase, Phase::Verifying);
+    assert_eq!(
+        dialog.verifying_text(),
+        "Waiting for the system to confirm..."
+    );
+    // The OS prompt was declined: the caller reports it, Close exits 1.
+    dialog.message(Incoming::Failed {
+        reason: "Windows did not grant administrator access. Nothing was run.".into(),
+    });
+    dialog.acknowledge();
+    assert_eq!(dialog.outcome(), Some(Outcome::Failed));
+
+    let mut dialog = Dialog::new(open(Kind::Consent));
+    dialog.submit(secret(""));
+    assert_eq!(
+        sent(&mut dialog).0.len(),
+        1,
+        "an empty consent still submits"
+    );
+    dialog.message(Incoming::Accepted);
+    assert_eq!(dialog.outcome(), Some(Outcome::Accepted));
+}
+
+#[test]
+fn consent_kind_round_trips_on_the_wire() {
+    let mut wire = Vec::new();
+    let mut consent = open(Kind::Consent);
+    consent.account = None;
+    protocol::write_json(
+        &mut wire,
+        &Incoming::Open(Box::new(consent.clone())).to_json(),
+    )
+    .unwrap();
+    let Some(Frame::Json(value)) = protocol::read_frame(&mut wire.as_slice()).unwrap() else {
+        panic!("expected a JSON frame");
+    };
+    assert_eq!(
+        Incoming::from_json(value).unwrap(),
+        Incoming::Open(Box::new(consent))
+    );
+}
+
+#[test]
 fn three_rejections_end_exhausted_with_exit_1() {
     let mut dialog = Dialog::new(open(Kind::Elevation));
     dialog.submit(secret("a"));

@@ -5,7 +5,7 @@
 //! `session_ui` only draws the view model and forwards events, so every
 //! transition here is testable headless.
 use crate::protocol::{Incoming, Kind, Open, Outgoing, Status};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Seconds the window waits for the OS to activate it before it reports
 /// `focused: false` and shows the click-to-type banner (spec 5.2, R5).
@@ -245,15 +245,21 @@ impl Dialog {
 
     /// The user pressed Enter or the primary button with `secret` typed.
     /// The secret's buffer is taken over (and later zeroized) whether or not
-    /// it is sent.
-    pub fn submit(&mut self, secret: Zeroizing<Vec<u8>>) {
+    /// it is sent. A consent dialog has no field: it always submits, and the
+    /// secret frame that follows `submit` is empty.
+    pub fn submit(&mut self, mut secret: Zeroizing<Vec<u8>>) {
         if !self.accepts_input() {
             return;
         }
-        if secret.is_empty() {
-            self.empty_submit = true;
-            self.error = vec![(self.empty_text().into(), Severity::Error)];
-            return;
+        if self.has_field() {
+            if secret.is_empty() {
+                self.empty_submit = true;
+                self.error = vec![(self.empty_text().into(), Severity::Error)];
+                return;
+            }
+        } else {
+            secret.zeroize();
+            secret.clear();
         }
         self.empty_submit = false;
         self.error.clear();
@@ -269,9 +275,15 @@ impl Dialog {
 
     fn empty_text(&self) -> &'static str {
         match self.open.kind {
-            Kind::Elevation => "Enter your password",
+            Kind::Elevation | Kind::Consent => "Enter your password",
             Kind::Secret => "Enter a value",
         }
+    }
+
+    /// Whether the window shows a text field. A consent dialog does not:
+    /// the OS collects any credential after `Continue`.
+    pub fn has_field(&self) -> bool {
+        self.open.kind != Kind::Consent
     }
 
     /// The field changed: an empty-submit warning clears on typing.
@@ -362,7 +374,9 @@ impl Dialog {
             Kind::Elevation => {
                 format!("Incorrect password. Attempt {} of {max}.", self.attempt)
             }
-            Kind::Secret => format!("Not accepted. Attempt {} of {max}.", self.attempt),
+            Kind::Secret | Kind::Consent => {
+                format!("Not accepted. Attempt {} of {max}.", self.attempt)
+            }
         });
         self.error = vec![(first, Severity::Error)];
         if attempts_left == 1 && self.open.kind == Kind::Elevation {
@@ -379,6 +393,7 @@ impl Dialog {
         match self.open.kind {
             Kind::Elevation => format!("sudo rejected the password {max} times. Nothing was run."),
             Kind::Secret => format!("The value was rejected {max} times."),
+            Kind::Consent => "Administrator access was not granted. Nothing was run.".into(),
         }
     }
 
@@ -387,6 +402,15 @@ impl Dialog {
         match self.open.kind {
             Kind::Elevation => "Click this window to type your password",
             Kind::Secret => "Click this window to type",
+            Kind::Consent => "Click this window, then press Enter to continue",
+        }
+    }
+
+    /// What the window shows while it waits for the caller's verdict.
+    pub fn verifying_text(&self) -> &'static str {
+        match self.open.kind {
+            Kind::Consent => "Waiting for the system to confirm...",
+            Kind::Elevation | Kind::Secret => "Checking...",
         }
     }
 
@@ -399,6 +423,7 @@ impl Dialog {
             (Kind::Elevation, Some(account)) => format!("Password for {account}"),
             (Kind::Elevation, None) => "Password".into(),
             (Kind::Secret, _) => "Value".into(),
+            (Kind::Consent, _) => String::new(),
         }
     }
 
@@ -406,6 +431,7 @@ impl Dialog {
         match self.open.kind {
             Kind::Elevation => "Authorize",
             Kind::Secret => "Store",
+            Kind::Consent => "Continue",
         }
     }
 }
