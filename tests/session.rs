@@ -790,3 +790,363 @@ fn redesigned_dialogs_render_clean_snapshots_in_dark_and_light() {
         }
     }
 }
+
+fn assert_non_blank_snapshot(shot: &kernal_api::gfx::Snapshot, label: &str) {
+    assert_eq!(shot.width(), 460, "{label}: width");
+    assert!(shot.height() >= 220, "{label}: height {}", shot.height());
+    let expected_bytes = (shot.width() as usize) * (shot.height() as usize) * 4;
+    assert_eq!(shot.rgba().len(), expected_bytes, "{label}: rgba len");
+    let first = &shot.rgba()[..3];
+    let has_contrast = shot
+        .rgba()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|px| &px[..3] != first);
+    assert!(has_contrast, "{label}: snapshot must not be blank/uniform");
+}
+
+fn mean_luma(shot: &kernal_api::gfx::Snapshot) -> f64 {
+    let mut sum = 0_u64;
+    let mut count = 0_u64;
+    for px in shot.rgba().as_chunks::<4>().0 {
+        sum += u64::from(px[0]) + u64::from(px[1]) + u64::from(px[2]);
+        count += 3;
+    }
+    sum as f64 / count.max(1) as f64
+}
+
+fn full_elevation_open() -> Open {
+    Open {
+        kind: Kind::Elevation,
+        title: "Authentication Required".into(),
+        command: Some("apt-get install -y build-essential pkg-config".into()),
+        reason: Some("Install compiler headers required to build the project".into()),
+        account: Some("niteris".into()),
+        host: Some("workstation".into()),
+        requester: Some("clud session clud-7a2f".into()),
+        field_label: None,
+        hint: None,
+        footer: None,
+        multiline: false,
+        attempt: 1,
+        max_attempts: 3,
+        durations: vec![
+            Duration {
+                id: "once".into(),
+                label: "Just this once".into(),
+                enabled: true,
+                why_disabled: None,
+                detail: Some("Only this command.".into()),
+            },
+            Duration {
+                id: "session".into(),
+                label: "This session".into(),
+                enabled: true,
+                why_disabled: None,
+                detail: Some("Until this clud session exits (up to 4 hours).".into()),
+            },
+            Duration {
+                id: "8h".into(),
+                label: "8 hours".into(),
+                enabled: false,
+                why_disabled: Some("Limited by this computer's policy.".into()),
+                detail: None,
+            },
+            Duration {
+                id: "24h".into(),
+                label: "24 hours".into(),
+                enabled: false,
+                why_disabled: Some("Limited by this computer's policy.".into()),
+                detail: None,
+            },
+        ],
+        deadline_secs: Some(240),
+    }
+}
+
+fn focused_elevation_dialog() -> Dialog {
+    let mut dialog = Dialog::new(full_elevation_open());
+    dialog.mapped(0.0);
+    dialog.window_focus(true);
+    dialog
+}
+
+/// #3121 §8.1 L1: offscreen snapshots across all dialog states, dark/light themes,
+/// long commands (collapsed vs expanded), non-Latin UTF-8 reason text, and disabled durations.
+#[test]
+fn l1_snapshots_cover_all_states_themes_long_command_and_non_latin() {
+    use kernal_api::gfx::ThemeMode;
+    use lokr::session_ui::snapshot_dialog_with_state;
+    use zeroize::Zeroizing;
+
+    // 1. Initial dark vs light elevation: clear luminance separation.
+    let dark = snapshot_dialog_with_state(focused_elevation_dialog(), ThemeMode::Dark, false)
+        .expect("dark elevation");
+    let light = snapshot_dialog_with_state(focused_elevation_dialog(), ThemeMode::Light, false)
+        .expect("light elevation");
+    assert_non_blank_snapshot(&dark, "elevation-dark");
+    assert_non_blank_snapshot(&light, "elevation-light");
+    assert!(
+        mean_luma(&dark) < 90.0 && mean_luma(&light) > 180.0,
+        "dark ({:.1}) and light ({:.1}) themes must have distinct luminance",
+        mean_luma(&dark),
+        mean_luma(&light),
+    );
+
+    // 2. Rejected (inline retry, attempt 2 + final attempt lockout warning).
+    let mut retry2 = focused_elevation_dialog();
+    retry2.submit(Zeroizing::new(b"bad-pass".to_vec()));
+    retry2.message(Incoming::Rejected {
+        attempt: 2,
+        attempts_left: 2,
+        message: None,
+    });
+    let retry_shot = snapshot_dialog_with_state(retry2, ThemeMode::Dark, false).expect("retry");
+    assert_non_blank_snapshot(&retry_shot, "rejected-attempt-2");
+    assert_ne!(
+        retry_shot.rgba(),
+        dark.rgba(),
+        "retry state must render visibly"
+    );
+
+    let mut retry3 = focused_elevation_dialog();
+    retry3.submit(Zeroizing::new(b"bad-pass".to_vec()));
+    retry3.message(Incoming::Rejected {
+        attempt: 2,
+        attempts_left: 2,
+        message: None,
+    });
+    retry3.submit(Zeroizing::new(b"bad-pass-2".to_vec()));
+    retry3.message(Incoming::Rejected {
+        attempt: 3,
+        attempts_left: 1,
+        message: None,
+    });
+    let last_try_shot =
+        snapshot_dialog_with_state(retry3, ThemeMode::Dark, false).expect("last attempt");
+    assert_non_blank_snapshot(&last_try_shot, "rejected-last-attempt");
+    assert_ne!(last_try_shot.rgba(), retry_shot.rgba());
+
+    // 3. Verifying state ("Checking...").
+    let mut verifying = focused_elevation_dialog();
+    verifying.submit(Zeroizing::new(b"checking".to_vec()));
+    let verifying_shot =
+        snapshot_dialog_with_state(verifying, ThemeMode::Dark, false).expect("verifying");
+    assert_non_blank_snapshot(&verifying_shot, "verifying");
+    assert_ne!(verifying_shot.rgba(), dark.rgba());
+
+    // 4. Downgraded state.
+    let mut downgraded = focused_elevation_dialog();
+    downgraded.submit(Zeroizing::new(b"ok".to_vec()));
+    downgraded.message(Incoming::Downgraded {
+        reason: "sudo does not keep authorization on this computer; this ran once.".into(),
+    });
+    let downgraded_shot =
+        snapshot_dialog_with_state(downgraded, ThemeMode::Dark, false).expect("downgraded");
+    assert_non_blank_snapshot(&downgraded_shot, "downgraded");
+    assert_ne!(downgraded_shot.rgba(), dark.rgba());
+
+    // 5. Failed & Exhausted states.
+    let mut failed = focused_elevation_dialog();
+    failed.message(Incoming::Failed {
+        reason: "sudo stopped answering. Nothing was run.".into(),
+    });
+    let failed_shot = snapshot_dialog_with_state(failed, ThemeMode::Dark, false).expect("failed");
+    assert_non_blank_snapshot(&failed_shot, "failed");
+    assert_ne!(failed_shot.rgba(), dark.rgba());
+
+    let mut exhausted = focused_elevation_dialog();
+    exhausted.submit(Zeroizing::new(b"bad".to_vec()));
+    exhausted.message(Incoming::Rejected {
+        attempt: 3,
+        attempts_left: 0,
+        message: None,
+    });
+    let exhausted_shot =
+        snapshot_dialog_with_state(exhausted, ThemeMode::Dark, false).expect("exhausted");
+    assert_non_blank_snapshot(&exhausted_shot, "exhausted");
+
+    // 6. Focus-refused banner state (R5).
+    let mut unfocused = Dialog::new(full_elevation_open());
+    unfocused.mapped(0.0);
+    unfocused.window_focus(false);
+    unfocused.tick(FOCUS_GRACE_SECS + 0.1);
+    assert!(
+        unfocused.banner,
+        "focus-refused banner must activate after grace"
+    );
+    let unfocused_shot =
+        snapshot_dialog_with_state(unfocused, ThemeMode::Dark, false).expect("unfocused");
+    assert_non_blank_snapshot(&unfocused_shot, "unfocused-banner");
+    assert_ne!(unfocused_shot.rgba(), dark.rgba());
+
+    // 7. Long command (>140 chars): collapsed vs expanded must both render cleanly and differ.
+    let make_long = || {
+        let mut long_open = full_elevation_open();
+        long_open.command = Some(
+            "nixos-rebuild switch --flake /etc/nixos#workstation --option extra-substituters https://cache.nixos.org --option builders-use-substitutes true --show-trace --verbose --keep-going"
+                .into(),
+        );
+        let mut d = Dialog::new(long_open);
+        d.mapped(0.0);
+        d.window_focus(true);
+        d
+    };
+    let collapsed =
+        snapshot_dialog_with_state(make_long(), ThemeMode::Dark, false).expect("collapsed");
+    let expanded =
+        snapshot_dialog_with_state(make_long(), ThemeMode::Dark, true).expect("expanded");
+    assert_non_blank_snapshot(&collapsed, "long-command-collapsed");
+    assert_non_blank_snapshot(&expanded, "long-command-expanded");
+    assert_ne!(collapsed.rgba(), expanded.rgba());
+
+    // 8. Non-Latin UTF-8 reason + Secret kind in dark and light modes.
+    let mut non_latin = full_elevation_open();
+    non_latin.reason = Some("ビルド依存関係をインストール — Установка пакетов (café)".into());
+    let mut non_latin_dialog = Dialog::new(non_latin);
+    non_latin_dialog.mapped(0.0);
+    non_latin_dialog.window_focus(true);
+    let non_latin_shot =
+        snapshot_dialog_with_state(non_latin_dialog, ThemeMode::Light, false).expect("non-latin");
+    assert_non_blank_snapshot(&non_latin_shot, "non-latin-light");
+
+    let make_secret = || {
+        let mut secret_open = open(Kind::Secret);
+        secret_open.title = "Telegram BotFather Token".into();
+        secret_open.hint = Some("digits:35 token characters".into());
+        let mut d = Dialog::new(secret_open);
+        d.mapped(0.0);
+        d.window_focus(true);
+        d
+    };
+    let secret_dark =
+        snapshot_dialog_with_state(make_secret(), ThemeMode::Dark, false).expect("secret");
+    let secret_light =
+        snapshot_dialog_with_state(make_secret(), ThemeMode::Light, false).expect("secret-light");
+    assert_non_blank_snapshot(&secret_dark, "secret-dark");
+    assert_non_blank_snapshot(&secret_light, "secret-light");
+}
+
+/// #3121 §8.1 L3: real `lokr request --session` binary under a private software-rendered
+/// `Xvfb` X11 server emits `hello`, `mapped`, `first_frame_ms`, `focused`, and exits 4 on
+/// `deadline_secs`. Skips cleanly when `Xvfb` is absent on the host.
+#[cfg(target_os = "linux")]
+#[test]
+fn l3_real_window_maps_and_reports_status_under_xvfb() {
+    use lokr::protocol::Status;
+    use std::io::Write;
+    use std::path::Path;
+    use std::process::{Child, Command, Stdio};
+
+    let xvfb_bin = match Command::new("Xvfb").arg("-help").output() {
+        Ok(_) => "Xvfb",
+        Err(_) => {
+            eprintln!("skipping L3 Xvfb test: Xvfb not installed on host");
+            return;
+        }
+    };
+
+    struct KillOnDrop(Child);
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let mut display_num = None;
+    for candidate in 91..=125 {
+        let sock = format!("/tmp/.X11-unix/X{candidate}");
+        if !Path::new(&sock).exists() {
+            display_num = Some(candidate);
+            break;
+        }
+    }
+    let display_num = display_num.expect("free X11 display number in 91..=125");
+    let display = format!(":{display_num}");
+    let sock_path = format!("/tmp/.X11-unix/X{display_num}");
+
+    let _xvfb = KillOnDrop(
+        Command::new(xvfb_bin)
+            .args([&display, "-screen", "0", "1024x768x24", "-nolisten", "tcp"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn private Xvfb"),
+    );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !Path::new(&sock_path).exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        Path::new(&sock_path).exists(),
+        "Xvfb did not create {sock_path} within 5 s"
+    );
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_lokr"))
+        .args(["request", "--session", "--fd", "stdio"])
+        .env("DISPLAY", &display)
+        .env("LIBGL_ALWAYS_SOFTWARE", "1")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("WAYLAND_SOCKET")
+        .env_remove("LOKR_TEST_MODE")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn lokr under Xvfb");
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+
+    let Some(Frame::Json(hello)) = protocol::read_frame(&mut stdout).unwrap() else {
+        panic!("expected hello frame");
+    };
+    assert_eq!(outgoing_from_json(hello).unwrap(), Outgoing::Hello);
+
+    let mut req = full_elevation_open();
+    req.deadline_secs = Some(2);
+    let mut wire = Vec::new();
+    protocol::write_json(&mut wire, &Incoming::Open(Box::new(req)).to_json()).unwrap();
+    stdin.write_all(&wire).unwrap();
+    stdin.flush().unwrap();
+
+    let mut saw_mapped = false;
+    let mut saw_first_frame_ms = false;
+    let mut saw_focused = false;
+    let mut saw_timeout = false;
+    while let Some(Frame::Json(msg)) = protocol::read_frame(&mut stdout).unwrap() {
+        match outgoing_from_json(msg).unwrap() {
+            Outgoing::Status(Status::Mapped) => saw_mapped = true,
+            Outgoing::Status(Status::FirstFrameMs(ms)) => {
+                assert!(ms < 10_000, "first_frame_ms unexpectedly huge: {ms}");
+                saw_first_frame_ms = true;
+            }
+            Outgoing::Status(Status::Focused(_)) => saw_focused = true,
+            Outgoing::TimedOut => {
+                saw_timeout = true;
+                break;
+            }
+            Outgoing::Unavailable { reason } => {
+                panic!("real Xvfb window reported unavailable: {reason}");
+            }
+            _ => {}
+        }
+    }
+    drop(stdin);
+    let status = child.wait().unwrap();
+    assert!(saw_mapped, "real Xvfb window must emit status: mapped");
+    assert!(
+        saw_first_frame_ms,
+        "real Xvfb window must emit status: first_frame_ms"
+    );
+    assert!(
+        saw_focused,
+        "real Xvfb window must emit status: focused (true or false within grace)"
+    );
+    assert!(saw_timeout, "deadline_secs=2 must emit timeout");
+    assert_eq!(status.code(), Some(4), "timeout must exit 4");
+}
