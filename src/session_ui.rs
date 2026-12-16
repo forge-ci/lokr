@@ -101,12 +101,23 @@ pub fn run_window(
 }
 
 /// Render one offscreen snapshot of `dialog` in `mode` (for layout tests and visual QA).
+/// Marks `dialog` mapped and focused before rendering.
 pub fn snapshot_dialog(
     mut dialog: Dialog,
     mode: ThemeMode,
 ) -> Result<gfx::Snapshot, gfx::GfxError> {
     dialog.mapped(0.0);
     dialog.window_focus(true);
+    snapshot_dialog_with_state(dialog, mode, false)
+}
+
+/// Render one offscreen snapshot of `dialog` preserving its exact phase, focus,
+/// banner, error, and command-expansion state.
+pub fn snapshot_dialog_with_state(
+    dialog: Dialog,
+    mode: ThemeMode,
+    show_full_command: bool,
+) -> Result<gfx::Snapshot, gfx::GfxError> {
     let (width, height) = dialog_size(&dialog);
     struct StaticPreview {
         dialog: Dialog,
@@ -130,7 +141,7 @@ pub fn snapshot_dialog(
     let mut app = StaticPreview {
         dialog,
         value: Zeroizing::new(String::with_capacity(64)),
-        show_full_command: false,
+        show_full_command,
     };
     gfx::snapshot(&options, &mut app)
 }
