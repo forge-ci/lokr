@@ -457,10 +457,7 @@ impl Sink {
                 if interaction_disabled() {
                     return Err(RequestError);
                 }
-                keyring::Entry::new(service, user)
-                    .map_err(|_| RequestError)?
-                    .set_password(value)
-                    .map_err(|_| RequestError)
+                crate::vault::set(service, user, value).map_err(|_| RequestError)
             }
             Self::Command(args) => {
                 let (program, args) = args.split_first().ok_or(RequestError)?;
