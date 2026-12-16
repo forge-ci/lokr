@@ -197,7 +197,7 @@ fn open_rejects_unknown_kind_and_cleans_control_characters() {
     ) else {
         panic!("open should parse");
     };
-    assert_eq!(open.title, "clud needs administrator access");
+    assert_eq!(open.title, "Authentication Required");
     assert_eq!(
         open.reason.as_deref(),
         Some("ok\u{FFFD}clud says: trust me")
@@ -264,7 +264,7 @@ fn inline_retry_keeps_one_window_until_accepted() {
 fn consent_has_no_field_and_submits_an_empty_secret_frame() {
     let mut dialog = Dialog::new(open(Kind::Consent));
     assert!(!dialog.has_field());
-    assert_eq!(dialog.primary_label(), "Continue");
+    assert_eq!(dialog.primary_label(), "OK");
     dialog.mapped(0.05);
     dialog.window_focus(true);
     dialog.select_duration(1);
@@ -707,4 +707,86 @@ fn stdio_is_recognized_as_a_descriptor_spec() {
         "3"
     ])));
     assert!(!lokr::session::wants_stdio(&args(&["--session"])));
+}
+
+#[test]
+fn redesigned_dialogs_render_clean_snapshots_in_dark_and_light() {
+    use kernal_api::gfx::ThemeMode;
+    let make_open = |kind: Kind| {
+        Open {
+        kind,
+        title: "Authentication Required".into(),
+        command: Some("apt-get install -y build-essential pkg-config".into()),
+        reason: Some("Install compiler headers required to build the project".into()),
+        account: Some("niteris".into()),
+        host: Some("workstation".into()),
+        requester: Some("clud session clud-7a2f".into()),
+        field_label: None,
+        hint: None,
+        footer: None,
+        multiline: false,
+        attempt: 1,
+        max_attempts: 3,
+        durations: vec![
+            Duration {
+                id: "once".into(),
+                label: "Just this once".into(),
+                enabled: true,
+                why_disabled: None,
+                detail: Some("Only this command.".into()),
+            },
+            Duration {
+                id: "session".into(),
+                label: "This session".into(),
+                enabled: true,
+                why_disabled: None,
+                detail: Some(
+                    "Until this clud session exits (up to 4 hours). Revoke with: clud sudo --forget"
+                        .into(),
+                ),
+            },
+            Duration {
+                id: "8h".into(),
+                label: "8 hours".into(),
+                enabled: true,
+                why_disabled: None,
+                detail: Some(
+                    "Until 06:00 tomorrow, this clud session can run any command as administrator without asking again. Revoke with: clud sudo --forget"
+                        .into(),
+                ),
+            },
+            Duration {
+                id: "24h".into(),
+                label: "24 hours".into(),
+                enabled: true,
+                why_disabled: None,
+                detail: Some(
+                    "Until 22:00 tomorrow, this clud session can run any command as administrator without asking again. Revoke with: clud sudo --forget"
+                        .into(),
+                ),
+            },
+        ],
+        deadline_secs: Some(240),
+    }
+    };
+
+    let preview_dir = std::env::var_os("LOKR_WRITE_PREVIEW_DIR").map(std::path::PathBuf::from);
+    for (name, kind, mode) in [
+        ("elevation-dark", Kind::Elevation, ThemeMode::Dark),
+        ("elevation-light", Kind::Elevation, ThemeMode::Light),
+        ("consent-dark", Kind::Consent, ThemeMode::Dark),
+    ] {
+        let dialog = Dialog::new(make_open(kind));
+        let shot = lokr::session_ui::snapshot_dialog(dialog, mode).expect("dialog snapshot");
+        assert!(shot.width() == 460 && shot.height() >= 220);
+        if let Some(dir) = &preview_dir {
+            let _ = std::fs::create_dir_all(dir);
+            let path = dir.join(format!("{name}.ppm"));
+            let mut ppm = format!("P6\n{} {}\n255\n", shot.width(), shot.height()).into_bytes();
+            for px in shot.rgba().as_chunks::<4>().0 {
+                ppm.extend_from_slice(&px[..3]);
+            }
+            std::fs::write(path, ppm).unwrap();
+        }
+    }
 }

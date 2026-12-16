@@ -3,7 +3,10 @@ use crate::dialog::{Dialog, Outcome, Phase, Severity};
 use crate::protocol::Kind;
 use crate::request_ui::{elide, x11_retry_possible};
 use crate::session::{Inbound, Writer};
-use kernal_api::gfx::{self, App, Event, Frame, Key, TextRole, TextStyle, WindowOptions};
+use kernal_api::gfx::{
+    self, App, Event, Frame, Icon, Key, Placement, TextRole, TextStyle, Theme, ThemeMode,
+    WindowOptions,
+};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -11,6 +14,8 @@ use zeroize::{Zeroize, Zeroizing};
 
 /// How often the window wakes to read caller messages and the clock.
 const POLL: Duration = Duration::from_millis(100);
+/// Characters above which a command collapses behind a "Show full command" toggle.
+const COMMAND_PREVIEW_LIMIT: usize = 140;
 
 /// A window can be attempted (Linux needs a display; others always can).
 pub fn has_display() -> bool {
@@ -30,6 +35,8 @@ struct SessionWindow {
     shared: Shared,
     writer: Writer,
     value: Zeroizing<String>,
+    show_full_command: bool,
+    focus_retried: bool,
     start: Instant,
     frames: u64,
 }
@@ -47,14 +54,18 @@ pub fn run_window(
     let open = |shared: &Shared| {
         let options = WindowOptions::new(window_title(shared))
             .size(width, height)
+            .placement(Placement::Centered)
             .resizable(false)
-            .always_on_top(true);
+            .always_on_top(true)
+            .theme(Theme::with_mode(ThemeMode::FollowSystem));
         gfx::run(
             options,
             SessionWindow {
                 shared: shared.clone(),
                 writer: writer.clone(),
                 value: Zeroizing::new(String::with_capacity(65536)),
+                show_full_command: false,
+                focus_retried: false,
                 start,
                 frames: 0,
             },
@@ -89,28 +100,59 @@ pub fn run_window(
     Ok(dialog.outcome().unwrap_or(Outcome::Failed))
 }
 
+/// Render one offscreen snapshot of `dialog` in `mode` (for layout tests and visual QA).
+pub fn snapshot_dialog(
+    mut dialog: Dialog,
+    mode: ThemeMode,
+) -> Result<gfx::Snapshot, gfx::GfxError> {
+    dialog.mapped(0.0);
+    dialog.window_focus(true);
+    let (width, height) = dialog_size(&dialog);
+    struct StaticPreview {
+        dialog: Dialog,
+        value: Zeroizing<String>,
+        show_full_command: bool,
+    }
+    impl App for StaticPreview {
+        fn frame(&mut self, frame: &mut Frame<'_>) {
+            draw(
+                frame,
+                &mut self.dialog,
+                &mut self.value,
+                &mut self.show_full_command,
+            );
+        }
+    }
+    let options = WindowOptions::new("lokr preview")
+        .size(width, height)
+        .resizable(false)
+        .theme(Theme::with_mode(mode));
+    let mut app = StaticPreview {
+        dialog,
+        value: Zeroizing::new(String::with_capacity(64)),
+        show_full_command: false,
+    };
+    gfx::snapshot(&options, &mut app)
+}
+
 fn window_title(shared: &Shared) -> &'static str {
     let kind = shared
         .lock()
         .ok()
         .and_then(|s| s.as_ref().map(|(d, _)| d.open.kind));
     match kind {
-        Some(Kind::Elevation) => "lokr — administrator (sudo) password",
-        Some(Kind::Consent) => "lokr — administrator access",
-        _ => "lokr — credential request",
+        Some(Kind::Elevation) => "Authentication Required — clud",
+        Some(Kind::Consent) => "Administrator Access — clud",
+        _ => "Credential Request — lokr",
     }
 }
 
-/// Fixed size: 440 logical px wide, tall enough for the content.
-fn window_size(shared: &Shared) -> (f32, f32) {
-    let guard = shared.lock().ok();
-    let Some((dialog, _)) = guard.as_ref().and_then(|g| g.as_ref()) else {
-        return (440.0, 300.0);
-    };
+/// Fixed size: 460 logical px wide, tall enough for the content with clean margins.
+pub fn dialog_size(dialog: &Dialog) -> (f32, f32) {
     let open = &dialog.open;
-    let mut height: f32 = 250.0;
+    let mut height: f32 = 228.0;
     if open.command.is_some() {
-        height += 44.0;
+        height += 54.0;
     }
     if open.reason.is_some() {
         height += 22.0;
@@ -119,16 +161,27 @@ fn window_size(shared: &Shared) -> (f32, f32) {
         height += 22.0;
     }
     if !open.durations.is_empty() {
-        height += 70.0;
+        // Card header + vertical radio rows + helper text + card padding.
+        height += 48.0 + (open.durations.len() as f32 * 24.0) + 34.0;
     }
     if open.multiline {
-        height += 60.0;
+        height += 56.0;
     }
     if !dialog.has_field() {
-        // No field label and no field.
-        height -= 50.0;
+        height -= 62.0;
     }
-    (440.0, height)
+    if open.requester.is_some() {
+        height += 18.0;
+    }
+    (460.0, height.clamp(220.0, 620.0))
+}
+
+fn window_size(shared: &Shared) -> (f32, f32) {
+    let guard = shared.lock().ok();
+    let Some((dialog, _)) = guard.as_ref().and_then(|g| g.as_ref()) else {
+        return (460.0, 340.0);
+    };
+    dialog_size(dialog)
 }
 
 impl App for SessionWindow {
@@ -144,12 +197,11 @@ impl App for SessionWindow {
         };
         self.frames += 1;
         if self.frames == 1 {
-            // Activation itself is requested at window creation: eframe hands
-            // XDG_ACTIVATION_TOKEN / DESKTOP_STARTUP_ID to the compositor.
-            // An explicit request (X11 _NET_ACTIVE_WINDOW, Win32
-            // SetForegroundWindow, macOS activate) needs kernal-api 0.1.49
-            // (forge-ci/kernal-api#752).
+            frame.request_focus();
             dialog.mapped(now);
+        } else if !self.focus_retried && now >= 0.3 && dialog.window_active() != Some(true) {
+            self.focus_retried = true;
+            frame.request_focus();
         }
         loop {
             match rx.try_recv() {
@@ -181,12 +233,11 @@ impl App for SessionWindow {
             self.value.zeroize();
             dialog.cancel();
         }
-        // The attention request (flash / bounce / urgency) lands with
-        // kernal-api 0.1.49; until then the banner and clud's own
-        // notification carry R5.
-        let _ = dialog.take_attention_request();
+        if dialog.take_attention_request() {
+            frame.request_attention();
+        }
         if dialog.outcome().is_none() {
-            draw(frame, dialog, &mut self.value);
+            draw(frame, dialog, &mut self.value, &mut self.show_full_command);
         }
         if !self.writer.flush(dialog) && dialog.outcome().is_none() {
             dialog.phase = Phase::Done(Outcome::Failed);
@@ -220,51 +271,127 @@ fn small(role: TextRole) -> TextStyle {
     }
 }
 
-fn draw(frame: &mut Frame<'_>, dialog: &mut Dialog, value: &mut Zeroizing<String>) {
-    let open = dialog.open.clone();
-    frame.heading(&elide(&open.title, 60));
-    if let Some(command) = &open.command {
-        let host = open.host.as_deref().unwrap_or("this computer");
-        frame.label(&format!("Run as root on {}:", elide(host, 40)));
-        frame.styled_label(&elide(command, 60), small(TextRole::Accent));
+fn strong(role: TextRole) -> TextStyle {
+    TextStyle {
+        role,
+        strong: true,
+        ..TextStyle::default()
     }
+}
+
+fn prompt_subtitle(dialog: &Dialog) -> String {
+    let open = &dialog.open;
+    let host = open.host.as_deref().unwrap_or("this computer");
+    match open.kind {
+        Kind::Elevation => match open.account.as_deref() {
+            Some(account) if !account.is_empty() => format!(
+                "The following command on {} needs superuser access. Please enter the password for {}.",
+                elide(host, 36),
+                elide(account, 28)
+            ),
+            _ => format!(
+                "The following command on {} needs superuser access. Please enter your login password.",
+                elide(host, 36)
+            ),
+        },
+        Kind::Consent => format!(
+            "The following command on {} needs administrator access. Click OK to continue to Windows UAC.",
+            elide(host, 36)
+        ),
+        Kind::Secret => open
+            .hint
+            .as_deref()
+            .map(|h| format!("Expected format: {}", elide(h, 90)))
+            .unwrap_or_else(|| "Enter the requested credential below.".into()),
+    }
+}
+
+fn draw(
+    frame: &mut Frame<'_>,
+    dialog: &mut Dialog,
+    value: &mut Zeroizing<String>,
+    show_full_command: &mut bool,
+) {
+    let open = dialog.open.clone();
+    let header_icon = match open.kind {
+        Kind::Elevation => Icon::Lock,
+        Kind::Consent => Icon::Shield,
+        Kind::Secret => Icon::Key,
+    };
+
+    // Header: KDE Polkit / ksshaskpass-style icon + title + clear prompt sentence.
+    frame.horizontal(|frame| {
+        frame.icon(header_icon, 40.0, TextRole::Accent);
+        frame.space(6.0);
+        frame.vertical(|frame| {
+            frame.heading(&elide(&open.title, 48));
+            frame.styled_label(&prompt_subtitle(dialog), small(TextRole::Secondary));
+        });
+    });
+
+    if let Some(command) = &open.command {
+        frame.space(4.0);
+        let long = command.chars().count() > COMMAND_PREVIEW_LIMIT;
+        let shown = if long && !*show_full_command {
+            elide(command, COMMAND_PREVIEW_LIMIT)
+        } else {
+            elide(command, 600)
+        };
+        frame.code_box(&shown);
+        if long {
+            let toggle_text = if *show_full_command {
+                "Hide full command"
+            } else {
+                "Show full command"
+            };
+            if frame.button(toggle_text) {
+                *show_full_command = !*show_full_command;
+            }
+        }
+    }
+
     if let Some(reason) = &open.reason {
         frame.styled_label(
             &format!(
                 "Reason given by the agent: \u{201c}{}\u{201d}",
-                elide(reason, 120)
+                elide(reason, 140)
             ),
             small(TextRole::Secondary),
         );
     }
-    if let Some(hint) = &open.hint {
-        frame.styled_label(
-            &format!("Expected format: {}", elide(hint, 80)),
-            small(TextRole::Secondary),
-        );
+
+    if open.kind != Kind::Secret {
+        if let Some(hint) = &open.hint {
+            frame.styled_label(
+                &format!("Expected format: {}", elide(hint, 90)),
+                small(TextRole::Secondary),
+            );
+        }
     }
+
     if dialog.banner {
+        frame.space(2.0);
         frame.status(dialog.banner_text(), TextRole::Warning);
     }
+
     let accepts = dialog.accepts_input();
     let shortcut = duration_shortcut(frame.events());
-    // A window the OS has not activated cannot take keys; its field is drawn
-    // disabled so it shows no caret (R5) until one click activates it.
     let active = dialog.window_active() != Some(false);
+
     let input = if dialog.has_field() {
+        frame.space(4.0);
         let label = dialog.field_label();
-        frame.label(&label);
-        frame.enabled(accepts && active, |frame| {
-            frame.secret_input(value, open.multiline)
+        frame.styled_label(&format!("{label}:"), strong(TextRole::Primary));
+        frame.enabled(accepts, |frame| {
+            frame.secret_input_labelled(&label, value, open.multiline)
         })
     } else {
-        // Consent: no text target, so Enter anywhere in the active window
-        // is the primary action (R3). Tab onto Cancel then Enter clicks
-        // Cancel, which wins below.
         let mut input = gfx::SecretInput::default();
         input.submitted = accepts && active && plain_enter(frame.events());
+        input.focused = accepts && dialog.window_active() == Some(true);
         input
     };
+
     // Alt+N also arrives as the text "N": the shortcut must not type a digit.
     if let Some(index) = shortcut {
         let digit = char::from(b'1' + index as u8);
@@ -275,10 +402,11 @@ fn draw(frame: &mut Frame<'_>, dialog: &mut Dialog, value: &mut Zeroizing<String
             dialog.select_duration(index);
         }
     }
-    dialog.field_focus(accepts && dialog.window_active() == Some(true));
+    dialog.field_focus(input.focused);
     if input.changed {
         dialog.edited();
     }
+
     for (line, severity) in dialog.error.clone() {
         let role = match severity {
             Severity::Error => TextRole::Danger,
@@ -292,9 +420,16 @@ fn draw(frame: &mut Frame<'_>, dialog: &mut Dialog, value: &mut Zeroizing<String
     if let Some(left) = dialog.closing_in() {
         frame.status(&format!("Closing in {left} s"), TextRole::Warning);
     }
+
     if !open.durations.is_empty() {
+        frame.space(4.0);
         draw_durations(frame, dialog, accepts);
     }
+
+    frame.space(4.0);
+    frame.separator();
+    frame.space(4.0);
+
     let mut submit = input.submitted;
     let mut cancel = false;
     let mut acknowledge = false;
@@ -303,23 +438,31 @@ fn draw(frame: &mut Frame<'_>, dialog: &mut Dialog, value: &mut Zeroizing<String
             if let Phase::Failed { reason } = &dialog.phase {
                 frame.status(&elide(reason, 160), TextRole::Danger);
             }
-            acknowledge = frame.button("Close");
+            frame.right_aligned(|frame| {
+                acknowledge = frame.primary_button("Close");
+            });
         }
         Phase::Downgraded { reason, .. } => {
             frame.status(&elide(reason, 200), TextRole::Warning);
-            acknowledge = frame.button("OK");
+            frame.right_aligned(|frame| {
+                acknowledge = frame.primary_button("OK");
+            });
         }
         _ => {
-            frame.horizontal(|frame| {
-                cancel = frame.button("Cancel");
-                submit |= frame.enabled(accepts, |frame| frame.button(dialog.primary_label()));
+            frame.right_aligned(|frame| {
+                submit |= frame.enabled(accepts, |frame| {
+                    frame.primary_button(dialog.primary_label())
+                });
+                cancel = frame.secondary_button("Cancel");
             });
         }
     }
+
+    frame.space(2.0);
     let footer = open.footer.clone().unwrap_or_else(|| match open.kind {
-        Kind::Elevation => "The password goes only to sudo. clud never stores it.".into(),
+        Kind::Elevation => "Your password goes only to sudo and is never stored.".into(),
         Kind::Secret => "The value goes only to the requesting program.".into(),
-        Kind::Consent => "The system asks you to confirm next. clud never sees a password.".into(),
+        Kind::Consent => "Windows asks you to confirm next. clud never sees a password.".into(),
     });
     frame.styled_label(&footer, small(TextRole::Secondary));
     if let Some(requester) = &open.requester {
@@ -328,6 +471,7 @@ fn draw(frame: &mut Frame<'_>, dialog: &mut Dialog, value: &mut Zeroizing<String
             small(TextRole::Secondary),
         );
     }
+
     if acknowledge {
         dialog.acknowledge();
     } else if cancel {
@@ -370,32 +514,37 @@ fn duration_shortcut(events: &[Event]) -> Option<usize> {
 }
 
 fn draw_durations(frame: &mut Frame<'_>, dialog: &mut Dialog, accepts: bool) {
-    frame.label("Allow administrator access for:");
-    let mut picked = None;
     let options = dialog.open.durations.clone();
-    frame.horizontal(|frame| {
+    let mut picked = None;
+    frame.card(|frame| {
+        frame.styled_label("Remember administrator access:", strong(TextRole::Primary));
+        frame.space(2.0);
         for (i, option) in options.iter().enumerate() {
             let selected = dialog.duration == Some(i);
-            let mark = if selected { "(\u{2022})" } else { "( )" };
-            let text = format!("{mark} {}", option.label);
-            if frame.enabled(accepts && option.enabled, |frame| frame.button(&text)) {
+            let clicked = frame.enabled(accepts && option.enabled, |frame| {
+                frame.radio(selected, &option.label)
+            });
+            if clicked {
                 picked = Some(i);
+            }
+        }
+        let current = dialog.duration.and_then(|i| options.get(i));
+        if let Some(detail) = current.and_then(|d| d.detail.as_deref()) {
+            frame.space(2.0);
+            frame.styled_label(&elide(detail, 200), small(TextRole::Secondary));
+        }
+        // Show each unique disabled reason once so the card stays clean.
+        let mut shown_reasons: Vec<&str> = Vec::new();
+        for option in options.iter().filter(|o| !o.enabled) {
+            if let Some(why) = option.why_disabled.as_deref() {
+                if !shown_reasons.contains(&why) {
+                    shown_reasons.push(why);
+                    frame.styled_label(&elide(why, 140), small(TextRole::Secondary));
+                }
             }
         }
     });
     if let Some(i) = picked {
         dialog.select_duration(i);
-    }
-    let current = dialog.duration.and_then(|i| options.get(i));
-    if let Some(detail) = current.and_then(|d| d.detail.as_deref()) {
-        frame.styled_label(&elide(detail, 200), small(TextRole::Secondary));
-    }
-    for option in options.iter().filter(|o| !o.enabled) {
-        if let Some(why) = &option.why_disabled {
-            frame.styled_label(
-                &format!("{}: {}", option.label, elide(why, 120)),
-                small(TextRole::Secondary),
-            );
-        }
     }
 }

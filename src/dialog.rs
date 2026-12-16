@@ -429,9 +429,7 @@ impl Dialog {
 
     pub fn primary_label(&self) -> &'static str {
         match self.open.kind {
-            Kind::Elevation => "Authorize",
-            Kind::Secret => "Store",
-            Kind::Consent => "Continue",
+            Kind::Elevation | Kind::Secret | Kind::Consent => "OK",
         }
     }
 }
