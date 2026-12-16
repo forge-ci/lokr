@@ -12,8 +12,8 @@ import os
 import platform
 import shutil
 import subprocess
-import tempfile
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -57,14 +57,8 @@ def verify_native(binary: Path, version: str) -> None:
                 text=True,
                 timeout=15,
             )
-            if (
-                result.stdout != expected
-                or result.stderr
-                or any(Path(directory).iterdir())
-            ):
-                raise RuntimeError(
-                    f"noninteractive verification failed for {binary.name}"
-                )
+            if result.stdout != expected or result.stderr or any(Path(directory).iterdir()):
+                raise RuntimeError(f"noninteractive verification failed for {binary.name}")
 
 
 def native_verifiable(target: str) -> bool:
@@ -85,21 +79,13 @@ def verify_linux_linkage(binary: Path, target: str) -> None:
         return
     reader = shutil.which("llvm-readelf") or shutil.which("readelf")
     if not reader:
-        raise RuntimeError(
-            "Linux artifact verification requires llvm-readelf or readelf"
-        )
-    report = run(
-        [reader, "-l", "-d", str(binary)], capture_output=True, text=True
-    ).stdout
+        raise RuntimeError("Linux artifact verification requires llvm-readelf or readelf")
+    report = run([reader, "-l", "-d", str(binary)], capture_output=True, text=True).stdout
     if target.endswith("musl"):
         if "Requesting program interpreter" in report or "(NEEDED)" in report:
             raise RuntimeError(f"musl artifact is not static: {binary.name}")
-    elif (
-        "/nix/store/" in report or "Requesting program interpreter: /lib" not in report
-    ):
-        raise RuntimeError(
-            f"GNU artifact has a nonportable loader or library path: {binary.name}"
-        )
+    elif "/nix/store/" in report or "Requesting program interpreter: /lib" not in report:
+        raise RuntimeError(f"GNU artifact has a nonportable loader or library path: {binary.name}")
 
 
 def build(target: str, output: Path, version: str) -> dict:
@@ -108,9 +94,7 @@ def build(target: str, output: Path, version: str) -> dict:
     environment.pop("DISPLAY", None)
     environment.pop("WAYLAND_DISPLAY", None)
     environment["CARGO_TARGET_DIR"] = str(ROOT / "target")
-    environment["CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO"] = (
-        release_symbols.split_debuginfo(target)
-    )
+    environment["CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO"] = release_symbols.split_debuginfo(target)
     if target.endswith("windows-msvc"):
         environment["RUSTFLAGS"] = (
             environment.get("RUSTFLAGS", "") + " -C target-feature=+crt-static"
@@ -164,14 +148,10 @@ def main() -> None:
         )
     if run(["git", "status", "--porcelain"], capture_output=True, text=True).stdout:
         raise RuntimeError("release builds require a clean committed checkout")
-    commit = run(
-        ["git", "rev-parse", "HEAD"], capture_output=True, text=True
-    ).stdout.strip()
+    commit = run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     output = ROOT / "dist" / f"v{version}"
     output.mkdir(parents=True, exist_ok=True)
-    artifacts = [
-        build(target, output, version) for target in arguments.target or targets
-    ]
+    artifacts = [build(target, output, version) for target in arguments.target or targets]
     release_symbols.require_sidecars(
         output, "lokr", version, [entry["target"] for entry in artifacts]
     )

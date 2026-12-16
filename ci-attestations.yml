@@ -1,0 +1,22 @@
+# Canonical Forge CI lint-only attestation definition (forge-ci/ci.yml GATE-010/019/020).
+# Client-optional (GATE-003): unattested pushes run lint in CI; attested pushes
+# carry exact-tree receipts for Rust and Python static lint.
+version: 1
+lanes:
+  rust:
+    stage: lint
+    run: soldr
+  py-static:
+    stage: lint
+    run: [python3, ci/py_lint.py]
+gates:
+  rust/all/lint: {lane: rust}
+  python/all/basedpyright: {lane: py-static}
+  python/all/ruff-check: {lane: py-static}
+  python/all/ruff-format: {lane: py-static}
+jobs:
+  ci.yml:lint:
+    - rust/all/lint
+    - python/all/basedpyright
+    - python/all/ruff-check
+    - python/all/ruff-format

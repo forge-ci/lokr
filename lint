@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+soldr lint
+python3 ci/py_lint.py

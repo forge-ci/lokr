@@ -83,8 +83,9 @@ class SymbolFilesTest(unittest.TestCase):
                 calls.append(command)
                 Path(command[-1]).mkdir()
 
-            with mock.patch.object(rs.shutil, "which", return_value="/bin/dsymutil"), mock.patch.object(
-                rs, "_run", side_effect=fake_run
+            with (
+                mock.patch.object(rs.shutil, "which", return_value="/bin/dsymutil"),
+                mock.patch.object(rs, "_run", side_effect=fake_run),
             ):
                 found = rs.platform_symbols(release, "lokr", "x86_64-apple-darwin")
             self.assertEqual(found, release / "lokr.dSYM")
@@ -98,7 +99,9 @@ class SymbolFilesTest(unittest.TestCase):
             (output / "lokr-x86_64-unknown-linux-musl").write_bytes(b"x")
             with self.assertRaises(rs.MissingSidecar):
                 rs.require_sidecars(output, "lokr", "0.1.0", ["x86_64-unknown-linux-musl"])
-            (output / rs.sidecar_name("lokr", "0.1.0", "x86_64-unknown-linux-musl")).write_bytes(b"s")
+            (output / rs.sidecar_name("lokr", "0.1.0", "x86_64-unknown-linux-musl")).write_bytes(
+                b"s"
+            )
             rs.require_sidecars(output, "lokr", "0.1.0", ["x86_64-unknown-linux-musl"])
 
 
@@ -113,13 +116,19 @@ class PackTest(unittest.TestCase):
             archive = root / "out.tar.zst"
             rs.pack(root / "lokr.dSYM", archive)
             listing = subprocess.run(
-                ["tar", "--zstd", "-tf", str(archive)], check=True, stdout=subprocess.PIPE, text=True
+                ["tar", "--zstd", "-tf", str(archive)],
+                check=True,
+                stdout=subprocess.PIPE,
+                text=True,
             ).stdout.split()
             self.assertIn("lokr.dSYM/Contents/Info.plist", listing)
 
 
 @unittest.skipUnless(
-    sys.platform.startswith("linux") and shutil.which("objcopy") and shutil.which("strip") and shutil.which("cc"),
+    sys.platform.startswith("linux")
+    and shutil.which("objcopy")
+    and shutil.which("strip")
+    and shutil.which("cc"),
     "needs a Linux toolchain",
 )
 class RealLinuxSplitTest(unittest.TestCase):
@@ -138,7 +147,9 @@ class RealLinuxSplitTest(unittest.TestCase):
             self.assertNotIn(".debug_info", sections)
             self.assertIn(
                 ".debug_info",
-                subprocess.run(["objdump", "-h", str(debug)], check=True, stdout=subprocess.PIPE, text=True).stdout,
+                subprocess.run(
+                    ["objdump", "-h", str(debug)], check=True, stdout=subprocess.PIPE, text=True
+                ).stdout,
             )
 
 
@@ -157,10 +168,15 @@ class PackageSymbolsTest(unittest.TestCase):
 
     def test_wheel_with_symbols_fails(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            for bad in ("lokr/lokr.debug", "lokr/lokr.pdb", "lokr.dSYM/Contents/x",
-                        "lokr-v0.1.0-x86_64-unknown-linux-musl-symbols.tar.zst"):
-                wheel = self._zip(Path(directory) / "lokr-0.1.0-py3-none-any.whl",
-                                  ["lokr/__init__.py", bad])
+            for bad in (
+                "lokr/lokr.debug",
+                "lokr/lokr.pdb",
+                "lokr.dSYM/Contents/x",
+                "lokr-v0.1.0-x86_64-unknown-linux-musl-symbols.tar.zst",
+            ):
+                wheel = self._zip(
+                    Path(directory) / "lokr-0.1.0-py3-none-any.whl", ["lokr/__init__.py", bad]
+                )
                 with self.assertRaises(rs.SymbolsInPackage):
                     rs.check_packages_have_no_symbols(Path(directory))
                 wheel.unlink()
@@ -180,6 +196,8 @@ class PackageSymbolsTest(unittest.TestCase):
 
     def test_clean_wheel_passes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            self._zip(Path(directory) / "lokr-0.1.0-py3-none-any.whl",
-                      ["lokr/__init__.py", "lokr/bin/lokr"])
+            self._zip(
+                Path(directory) / "lokr-0.1.0-py3-none-any.whl",
+                ["lokr/__init__.py", "lokr/bin/lokr"],
+            )
             rs.check_packages_have_no_symbols(Path(directory))
