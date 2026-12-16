@@ -11,6 +11,7 @@ pub mod request_ui;
 mod scan;
 pub mod session;
 pub mod session_ui;
+pub mod vault;
 
 pub use daemon::{catalog_path, ensure_daemon, load_catalog, run_daemon};
 pub use mcp::{handle_message, serve_stdio, ServerOptions};
