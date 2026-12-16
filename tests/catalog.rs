@@ -24,9 +24,9 @@ fn env_parsing_skips_empty_values_and_keeps_only_names() {
 
 #[test]
 fn scan_finds_key_without_leaking_it_and_no_value_route_exists() {
-    std::env::set_var("LOKRTEST_API_KEY", CANARY);
+    let snapshot = lokr::env::Snapshot::from_pairs([("LOKRTEST_API_KEY", CANARY)]);
     let options = ServerOptions::default();
-    let entries = lokr::scan();
+    let entries = lokr::scan_with_snapshot(&snapshot);
     assert!(entries
         .iter()
         .any(|e| e.name == "LOKRTEST_API_KEY" && e.kind == "env"));

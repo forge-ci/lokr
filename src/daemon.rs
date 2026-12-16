@@ -11,10 +11,10 @@ const SCAN_INTERVAL: Duration = Duration::from_secs(60);
 const IDLE_EXIT: Duration = Duration::from_secs(600);
 
 fn state_dir() -> std::io::Result<PathBuf> {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
+    let home = crate::env::Snapshot::capture()
+        .lokr_home()
         .ok_or_else(|| std::io::Error::other("no home directory"))?;
-    let dir = PathBuf::from(home).join(".lokr");
+    let dir = home.join(".lokr");
     std::fs::create_dir_all(&dir)?;
     #[cfg(unix)]
     {

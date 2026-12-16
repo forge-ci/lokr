@@ -21,7 +21,7 @@ const COMMAND_PREVIEW_LIMIT: usize = 140;
 pub fn has_display() -> bool {
     #[cfg(target_os = "linux")]
     {
-        std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some()
+        crate::env::Snapshot::capture().has_linux_display()
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -72,13 +72,9 @@ pub fn run_window(
         )
     };
     let mut opened = open(&shared);
-    if opened.is_err()
-        && x11_retry_possible(
-            std::env::var_os("WAYLAND_DISPLAY").as_deref(),
-            std::env::var_os("DISPLAY").as_deref(),
-        )
-    {
-        std::env::remove_var("WAYLAND_DISPLAY");
+    let snap = crate::env::Snapshot::capture();
+    if opened.is_err() && x11_retry_possible(snap.wayland_display(), snap.display()) {
+        crate::env::clear_wayland_for_x11_retry();
         opened = open(&shared);
     }
     if let Err(error) = &opened {

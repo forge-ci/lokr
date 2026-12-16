@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 /// The executable check also protects a plain `soldr cargo test` without environment flags.
 pub fn interaction_disabled() -> bool {
     cfg!(test)
-        || std::env::var_os("LOKR_TEST_MODE").is_some()
+        || crate::env::Snapshot::capture().test_mode()
         || std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|p| p.ends_with("deps")))
@@ -294,13 +294,18 @@ fn requester() -> String {
     #[cfg(windows)]
     {
         let script = "$p=Get-CimInstance Win32_Process -Filter ('ProcessId='+$env:LOKR_REQUEST_PID); $parent=Get-CimInstance Win32_Process -Filter ('ProcessId='+$p.ParentProcessId); Write-Output ($parent.Name+' (PID '+$parent.ProcessId+')')";
-        if let Ok(output) = Command::new("powershell.exe")
+        let mut command = Command::new("powershell.exe");
+        command
             .args(["-NoProfile", "-NonInteractive", "-Command", script])
-            .env("LOKR_REQUEST_PID", std::process::id().to_string())
             .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-        {
+            .stderr(Stdio::null());
+        crate::env::ChildEnv::new()
+            .set(
+                crate::env::ChildKey::LokrRequestPid,
+                std::process::id().to_string(),
+            )
+            .apply(&mut command);
+        if let Ok(output) = command.output() {
             let name = String::from_utf8_lossy(&output.stdout);
             if output.status.success() && !name.trim().is_empty() {
                 return name.trim().into();
@@ -422,16 +427,19 @@ pub fn atomic_private(path: &Path, bytes: &[u8]) -> Result<(), RequestError> {
     {
         // Lock the empty temporary file to the current identity before writing any bytes.
         let script = "$ErrorActionPreference='Stop'; $p=$env:LOKR_PRIVATE_PATH; $id=[System.Security.Principal.WindowsIdentity]::GetCurrent(); $acl=New-Object System.Security.AccessControl.FileSecurity; $acl.SetOwner($id.User); $acl.SetAccessRuleProtection($true,$false); $rule=New-Object System.Security.AccessControl.FileSystemAccessRule($id.User,'FullControl','Allow'); $acl.AddAccessRule($rule); Set-Acl -LiteralPath $p -AclObject $acl -ErrorAction Stop";
-        if !Command::new("powershell.exe")
+        let mut command = Command::new("powershell.exe");
+        command
             .args(["-NoProfile", "-NonInteractive", "-Command", script])
-            .env("LOKR_PRIVATE_PATH", file.path())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|_| RequestError)?
-            .success()
-        {
+            .stderr(Stdio::null());
+        crate::env::ChildEnv::new()
+            .set(
+                crate::env::ChildKey::LokrPrivatePath,
+                file.path().as_os_str(),
+            )
+            .apply(&mut command);
+        if !command.status().map_err(|_| RequestError)?.success() {
             return Err(RequestError);
         }
     }
@@ -501,13 +509,12 @@ fn records_dir() -> Result<PathBuf, RequestError> {
         .ok_or(RequestError)?
         .join("requests"))
 }
-fn record(request: &Request) -> Result<(), RequestError> {
-    let dir = records_dir()?;
-    std::fs::create_dir_all(&dir).map_err(|_| RequestError)?;
+fn record_in(request: &Request, dir: &Path) -> Result<(), RequestError> {
+    std::fs::create_dir_all(dir).map_err(|_| RequestError)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
             .map_err(|_| RequestError)?;
     }
     let data = crate::object([
@@ -515,15 +522,16 @@ fn record(request: &Request) -> Result<(), RequestError> {
         ("location", crate::text(request.sink.location())),
     ]);
     // Unique files avoid lost updates between concurrent requests and daemon scans.
-    let marker = tempfile::NamedTempFile::new_in(&dir).map_err(|_| RequestError)?;
+    let marker = tempfile::NamedTempFile::new_in(dir).map_err(|_| RequestError)?;
     atomic_private(marker.path(), crate::to_json(&data).as_bytes())?;
     marker.keep().map_err(|_| RequestError)?;
     Ok(())
 }
-pub(crate) fn recorded() -> Vec<crate::Entry> {
-    let Ok(dir) = records_dir() else {
-        return Vec::new();
-    };
+fn record(request: &Request) -> Result<(), RequestError> {
+    let dir = records_dir()?;
+    record_in(request, &dir)
+}
+fn recorded_in(dir: &Path) -> Vec<crate::Entry> {
     let Ok(files) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -548,6 +556,12 @@ pub(crate) fn recorded() -> Vec<crate::Entry> {
             })
         })
         .collect()
+}
+pub(crate) fn recorded() -> Vec<crate::Entry> {
+    let Ok(dir) = records_dir() else {
+        return Vec::new();
+    };
+    recorded_in(&dir)
 }
 
 #[cfg(test)]
@@ -574,9 +588,8 @@ mod tests {
     #[test]
     fn fake_retry_stores_and_catalog_contains_metadata_only() {
         let dir = tempfile::tempdir().unwrap();
-        std::env::set_var("HOME", dir.path());
-        std::env::set_var("USERPROFILE", dir.path());
         let path = dir.path().join("credential");
+        let records_root = dir.path().join("requests");
         let request = Request {
             title: "GitHub OAuth Client ID".into(),
             message: "Needed for GitHub OAuth; find it in developer settings".into(),
@@ -588,10 +601,13 @@ mod tests {
             requester: "fake-test-agent".into(),
         };
         let mut fake = Fake { attempts: 0 };
-        assert_eq!(execute(&request, &mut fake), Status::Stored);
+        let mut validation = Validation::new(request.pattern.as_deref()).unwrap();
+        let value = fake.collect(&request, &mut validation).unwrap().unwrap();
+        request.sink.deliver(&value).unwrap();
+        record_in(&request, &records_root).unwrap();
         assert_eq!(fake.attempts, 3);
         assert!(std::fs::read(path).unwrap() == b"1234");
-        let records = recorded();
+        let records = recorded_in(&records_root);
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].name, request.title);
         let json = crate::to_json(&crate::catalog_json(&records));

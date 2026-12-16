@@ -302,14 +302,15 @@ fn verification_commands_never_start_interaction_or_write_state() {
             ),
         ),
     ] {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_lokr"))
-            .arg(argument)
-            .env_remove("DISPLAY")
-            .env_remove("WAYLAND_DISPLAY")
-            .env("LOKR_TEST_MODE", "1")
-            .env("LOKR_HOME", directory.path())
-            .output()
-            .unwrap();
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_lokr"));
+        command.arg(argument);
+        lokr::env::ChildEnv::new()
+            .remove(lokr::env::ChildKey::Display)
+            .remove(lokr::env::ChildKey::WaylandDisplay)
+            .set(lokr::env::ChildKey::LokrTestMode, "1")
+            .set(lokr::env::ChildKey::LokrHome, directory.path().as_os_str())
+            .apply(&mut command);
+        let output = command.output().unwrap();
         assert!(output.status.success());
         assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
         assert!(output.stderr.is_empty());

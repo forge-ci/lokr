@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import platform
 import shutil
 import subprocess
@@ -21,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "ci"))
 
 import release_symbols  # noqa: E402
+from typed_env import EnvSnapshot, ReleaseEnvKey  # noqa: E402
 
 
 def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -36,12 +36,15 @@ def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
 
 def verify_native(binary: Path, version: str) -> None:
     """Prove startup and the noninteractive wire contract without reading secrets."""
-    environment = os.environ.copy()
-    environment.pop("DISPLAY", None)
-    environment.pop("WAYLAND_DISPLAY", None)
-    environment["LOKR_TEST_MODE"] = "1"
+    snapshot = EnvSnapshot.capture()
     with tempfile.TemporaryDirectory() as directory:
-        environment["LOKR_HOME"] = directory
+        child_env = (
+            snapshot.child()
+            .remove(ReleaseEnvKey.DISPLAY)
+            .remove(ReleaseEnvKey.WAYLAND_DISPLAY)
+            .set(ReleaseEnvKey.LOKR_TEST_MODE, "1")
+            .set(ReleaseEnvKey.LOKR_HOME, directory)
+        )
         for argument, expected in [
             ("--version", f"lokr {version}\n"),
             (
@@ -51,7 +54,7 @@ def verify_native(binary: Path, version: str) -> None:
         ]:
             result = run(
                 [str(binary), argument],
-                env=environment,
+                env=child_env.export(),
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
@@ -90,19 +93,23 @@ def verify_linux_linkage(binary: Path, target: str) -> None:
 
 def build(target: str, output: Path, version: str) -> dict:
     """Build and inspect a raw executable and return its checksum record."""
-    environment = os.environ.copy()
-    environment.pop("DISPLAY", None)
-    environment.pop("WAYLAND_DISPLAY", None)
-    environment["CARGO_TARGET_DIR"] = str(ROOT / "target")
-    environment["CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO"] = release_symbols.split_debuginfo(target)
-    if target.endswith("windows-msvc"):
-        environment["RUSTFLAGS"] = (
-            environment.get("RUSTFLAGS", "") + " -C target-feature=+crt-static"
+    child_env = (
+        EnvSnapshot.capture()
+        .child()
+        .remove(ReleaseEnvKey.DISPLAY)
+        .remove(ReleaseEnvKey.WAYLAND_DISPLAY)
+        .set(ReleaseEnvKey.CARGO_TARGET_DIR, str(ROOT / "target"))
+        .set(
+            ReleaseEnvKey.CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO,
+            release_symbols.split_debuginfo(target),
         )
-    run(["soldr", "prepare", "--target", target], env=environment)
+    )
+    if target.endswith("windows-msvc"):
+        child_env.append_flag(ReleaseEnvKey.RUSTFLAGS, "-C target-feature=+crt-static")
+    run(["soldr", "prepare", "--target", target], env=child_env.export())
     run(
         ["soldr", "cargo", "build", "--release", "--locked", "--target", target],
-        env=environment,
+        env=child_env.export(),
     )
     extension = ".exe" if target.endswith("windows-msvc") else ""
     asset = output / f"lokr-{target}{extension}"

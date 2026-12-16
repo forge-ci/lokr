@@ -16,7 +16,7 @@ impl Prompt for SystemPrompt {
             return Err(RequestError);
         }
         #[cfg(target_os = "linux")]
-        if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        if !crate::env::Snapshot::capture().has_linux_display() {
             return TtyPrompt.collect(request, validation);
         }
         let output = Arc::new(Mutex::new(Ok(None)));
@@ -50,7 +50,7 @@ impl Prompt for SystemPrompt {
         // under nix-ld). The same binary opens through XWayland, so retry
         // there before giving up to the terminal.
         if opened.is_err() && should_retry_over_x11() {
-            std::env::remove_var("WAYLAND_DISPLAY");
+            crate::env::clear_wayland_for_x11_retry();
             opened = open(request);
         }
         if opened.is_err() {
@@ -63,10 +63,8 @@ impl Prompt for SystemPrompt {
 
 /// A failed Wayland open is worth retrying over X11 only when both are set.
 fn should_retry_over_x11() -> bool {
-    x11_retry_possible(
-        std::env::var_os("WAYLAND_DISPLAY").as_deref(),
-        std::env::var_os("DISPLAY").as_deref(),
-    )
+    let snap = crate::env::Snapshot::capture();
+    x11_retry_possible(snap.wayland_display(), snap.display())
 }
 
 /// `true` when both `WAYLAND_DISPLAY` and `DISPLAY` are set and non-empty.

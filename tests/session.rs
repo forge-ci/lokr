@@ -580,9 +580,11 @@ mod over_a_socketpair {
         let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_lokr"));
         command
             .args(["request", "--session"])
-            .env("LOKR_TEST_MODE", "1")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null());
+        lokr::env::ChildEnv::new()
+            .set(lokr::env::ChildKey::LokrTestMode, "1")
+            .apply(&mut command);
         // SAFETY: dup2 is async-signal-safe; it installs the socket as fd 3
         // (without close-on-exec) in the child only.
         unsafe {
@@ -616,14 +618,16 @@ mod over_a_socketpair {
 
     #[test]
     fn binary_without_a_descriptor_exits_5() {
-        let status = std::process::Command::new(env!("CARGO_BIN_EXE_lokr"))
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_lokr"));
+        command
             .args(["request", "--session", "--fd", "200"])
-            .env("LOKR_TEST_MODE", "1")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .unwrap();
+            .stderr(std::process::Stdio::null());
+        lokr::env::ChildEnv::new()
+            .set(lokr::env::ChildKey::LokrTestMode, "1")
+            .apply(&mut command);
+        let status = command.status().unwrap();
         assert_eq!(status.code(), Some(5));
     }
 }
@@ -662,14 +666,16 @@ fn focus_grace_counts_from_the_first_frame_not_process_start() {
 #[test]
 fn binary_speaks_the_protocol_over_stdio() {
     use std::io::Write;
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_lokr"))
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_lokr"));
+    command
         .args(["request", "--session", "--fd", "stdio"])
-        .env("LOKR_TEST_MODE", "1")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+        .stderr(std::process::Stdio::null());
+    lokr::env::ChildEnv::new()
+        .set(lokr::env::ChildKey::LokrTestMode, "1")
+        .apply(&mut command);
+    let mut child = command.spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
     let mut stdout = child.stdout.take().unwrap();
     let Some(Frame::Json(hello)) = protocol::read_frame(&mut stdout).unwrap() else {
@@ -770,7 +776,7 @@ fn redesigned_dialogs_render_clean_snapshots_in_dark_and_light() {
     }
     };
 
-    let preview_dir = std::env::var_os("LOKR_WRITE_PREVIEW_DIR").map(std::path::PathBuf::from);
+    let preview_dir = lokr::env::Snapshot::capture().preview_dir();
     for (name, kind, mode) in [
         ("elevation-dark", Kind::Elevation, ThemeMode::Dark),
         ("elevation-light", Kind::Elevation, ThemeMode::Light),
@@ -1086,18 +1092,20 @@ fn l3_real_window_maps_and_reports_status_under_xvfb() {
         "Xvfb did not create {sock_path} within 5 s"
     );
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_lokr"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lokr"));
+    command
         .args(["request", "--session", "--fd", "stdio"])
-        .env("DISPLAY", &display)
-        .env("LIBGL_ALWAYS_SOFTWARE", "1")
-        .env_remove("WAYLAND_DISPLAY")
-        .env_remove("WAYLAND_SOCKET")
-        .env_remove("LOKR_TEST_MODE")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn lokr under Xvfb");
+        .stderr(Stdio::null());
+    lokr::env::ChildEnv::new()
+        .set(lokr::env::ChildKey::Display, &display)
+        .set(lokr::env::ChildKey::LibglAlwaysSoftware, "1")
+        .remove(lokr::env::ChildKey::WaylandDisplay)
+        .remove(lokr::env::ChildKey::WaylandSocket)
+        .remove(lokr::env::ChildKey::LokrTestMode)
+        .apply(&mut command);
+    let mut child = command.spawn().expect("spawn lokr under Xvfb");
 
     let mut stdin = child.stdin.take().unwrap();
     let mut stdout = child.stdout.take().unwrap();
