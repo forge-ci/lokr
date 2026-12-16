@@ -368,7 +368,7 @@ fn parse_open(map: &BTreeMap<String, Value>) -> Result<Open, &'static str> {
         _ => return Err("kind must be elevation, consent or secret"),
     };
     let title = string(map, "title")?.unwrap_or_else(|| match kind {
-        Kind::Elevation | Kind::Consent => "clud needs administrator access".into(),
+        Kind::Elevation | Kind::Consent => "Authentication Required".into(),
         Kind::Secret => "A value is requested".into(),
     });
     let mut durations = Vec::new();

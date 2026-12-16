@@ -1,6 +1,9 @@
 //! Native masked window and controlling-terminal fallback.
 use crate::request::{Prompt, Request, RequestError, Validation, FORMAT_ERROR};
-use kernal_api::gfx::{self, App, Event, Frame, Key, WindowOptions};
+use kernal_api::gfx::{
+    self, App, Event, Frame, Icon, Key, Placement, TextRole, TextStyle, Theme, ThemeMode,
+    WindowOptions,
+};
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 use zeroize::{Zeroize, Zeroizing};
@@ -25,8 +28,10 @@ impl Prompt for SystemPrompt {
             let validation = Validation::new(request.pattern.as_deref()).map_err(|_| ())?;
             let options = WindowOptions::new(window_title(request))
                 .size(width, height)
+                .placement(Placement::Centered)
                 .resizable(false)
-                .always_on_top(true);
+                .always_on_top(true)
+                .theme(Theme::with_mode(ThemeMode::FollowSystem));
             gfx::run(
                 options,
                 Window {
@@ -34,6 +39,7 @@ impl Prompt for SystemPrompt {
                     validation,
                     value: Zeroizing::new(String::with_capacity(65536)),
                     error: false,
+                    first_frame: true,
                     output: output.clone(),
                 },
             )
@@ -72,19 +78,19 @@ pub fn x11_retry_possible(
     set(wayland) && set(display)
 }
 
-/// Fixed window size in logical px: 440 wide, tall enough for the content.
+/// Fixed window size in logical px: 460 wide, tall enough for the content.
 pub fn window_size(request: &Request) -> (f32, f32) {
-    let mut height = 250.0;
+    let mut height = 270.0;
     if request.hint.is_some() {
-        height += 22.0;
+        height += 24.0;
     }
     if request.pattern.is_some() {
-        height += 22.0;
+        height += 24.0;
     }
     if request.multiline {
         height += 60.0;
     }
-    (440.0, height)
+    (460.0, height)
 }
 
 /// Middle-elide to at most `max` characters so a long command or reason
@@ -113,12 +119,8 @@ pub fn window_title(request: &Request) -> &'static str {
 }
 
 /// The submit button's label.
-pub fn submit_label(request: &Request) -> &'static str {
-    if request.elevation {
-        "Authorize"
-    } else {
-        "Store"
-    }
+pub fn submit_label(_request: &Request) -> &'static str {
+    "OK"
 }
 
 // Take the answer without ever cloning a credential.
@@ -135,10 +137,15 @@ struct Window {
     validation: Validation,
     value: Zeroizing<String>,
     error: bool,
+    first_frame: bool,
     output: Arc<Mutex<Answer>>,
 }
 impl App for Window {
     fn frame(&mut self, frame: &mut Frame<'_>) {
+        if self.first_frame {
+            self.first_frame = false;
+            frame.request_focus();
+        }
         // Escape cancels from anywhere; read it before the field draws.
         let escape = frame.events().iter().any(|event| {
             matches!(
@@ -155,25 +162,52 @@ impl App for Window {
             frame.close();
             return;
         }
-        frame.heading(&elide(&self.request.title, 80));
-        // The message carries the reason and the command; bounded so the
-        // field and buttons always stay on screen.
-        frame.label(&elide(&self.request.message, 240));
+        let icon = if self.request.elevation {
+            Icon::Lock
+        } else {
+            Icon::Key
+        };
+        let secondary = TextStyle {
+            role: TextRole::Secondary,
+            small: true,
+            ..TextStyle::default()
+        };
+        frame.horizontal(|frame| {
+            frame.icon(icon, 38.0, TextRole::Accent);
+            frame.space(6.0);
+            frame.vertical(|frame| {
+                frame.heading(&elide(&self.request.title, 56));
+                frame.styled_label(&elide(&self.request.message, 220), secondary);
+            });
+        });
         if let Some(hint) = &self.request.hint {
-            frame.label(&format!("Expected format: {}", elide(hint, 80)));
+            frame.styled_label(&format!("Expected format: {}", elide(hint, 80)), secondary);
         }
         if let Some(pattern) = &self.request.pattern {
-            frame.label(&format!("Must fully match: {}", elide(pattern, 80)));
+            frame.styled_label(
+                &format!("Must fully match: {}", elide(pattern, 80)),
+                secondary,
+            );
         }
-        let input = frame.secret_input(&mut self.value, self.request.multiline);
+        frame.space(4.0);
+        let field_label = if self.request.elevation {
+            "Password"
+        } else {
+            "Value"
+        };
+        let input =
+            frame.secret_input_labelled(field_label, &mut self.value, self.request.multiline);
         if self.error {
-            frame.label(FORMAT_ERROR);
+            frame.status(FORMAT_ERROR, TextRole::Danger);
         }
+        frame.space(4.0);
+        frame.separator();
+        frame.space(4.0);
         let mut submit = input.submitted;
         let mut cancel = false;
-        frame.horizontal(|frame| {
-            cancel = frame.button("Cancel");
-            submit |= frame.button(submit_label(&self.request));
+        frame.right_aligned(|frame| {
+            submit |= frame.primary_button(submit_label(&self.request));
+            cancel = frame.secondary_button("Cancel");
         });
         if cancel {
             self.value.zeroize();
@@ -188,8 +222,8 @@ impl App for Window {
                 frame.request_repaint();
             }
         }
-        // One short line of required security text.
-        frame.label(self.request.warning());
+        frame.space(2.0);
+        frame.styled_label(self.request.warning(), secondary);
     }
 }
 

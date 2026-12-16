@@ -76,7 +76,7 @@ Every frame is a 5-byte header, then the payload:
 | `first_frame_ms` | `ms` (int) | Time from window start to the first frame. Sent right after `mapped`. |
 | `focused` | `focused` (bool) | The OS activated (`true`) or deactivated (`false`) the window. If no activation has arrived 1 s after `mapped`, lokr sends `focused: false`. Sent again on every change. |
 | `banner` | `shown` (bool) | The "Click this window to type your password" banner appeared or went away. It is shown exactly while the window is known not to be focused after the 1 s grace period. When it first appears, lokr also asks the OS for attention (taskbar flash, Dock bounce, urgency hint or Wayland attention request). |
-| `field_focused` | none | The password field holds keyboard focus in an active window, so a caret is drawn and typing reaches it. For `consent` (no field): the window is active, so Enter reaches `Continue`. Sent on each transition to focused. |
+| `field_focused` | none | The password field holds keyboard focus in an active window, so a caret is drawn and typing reaches it. For `consent` (no field): the window is active, so Enter reaches `OK`. Sent on each transition to focused. |
 
 A caller should raise its desktop notification and terminal bell on
 `focused: false` (spec R5). It should not treat that as an error, because one
@@ -97,15 +97,15 @@ click on the window gives it focus.
 
 | Field | Type | Default | Shown as |
 |---|---|---|---|
-| `kind` | `"elevation"`, `"consent"` or `"secret"` | required | Elevation shows the password field, the duration picker and `Authorize`. Consent (protocol 1, lokr 0.1.4+) shows the same headline, command, reason and picker with **no field** and `Continue`: Enter continues, Escape cancels, and the `S` frame after `submit` is empty. The OS then asks for the credential itself (Windows UAC, talos-hq/clud#3121 section 6.2); while the caller waits for it the window shows `Waiting for the system to confirm...`. Secret shows `Store`. |
-| `title` | string | `clud needs administrator access` for elevation | The headline. The caller writes it; the agent never does. |
-| `command` | string | none | `Run as root on <host>:` and the command, middle-elided. |
-| `host` | string | `this computer` | |
+| `kind` | `"elevation"`, `"consent"` or `"secret"` | required | Elevation shows the password field, the duration picker and `OK`. Consent (protocol 1, lokr 0.1.4+) shows the same headline, command, reason and picker with **no field** and `OK`: Enter continues, Escape cancels, and the `S` frame after `submit` is empty. The OS then asks for the credential itself (Windows UAC, talos-hq/clud#3121 section 6.2); while the caller waits for it the window shows `Waiting for the system to confirm...`. Secret shows `OK`. |
+| `title` | string | `Authentication Required` for elevation/consent | The headline. The caller writes it; the agent never does. |
+| `command` | string | none | Monospace command box, with a `Show full command` toggle when longer than 140 characters. |
+| `host` | string | `this computer` | Named in the prompt subtitle below the headline. |
 | `reason` | string | none | `Reason given by the agent: "..."`, shown as a quotation. |
-| `account` | string | none | Field label `Password for <account>` (the `%p` from sudo's prompt). |
+| `account` | string | none | Field label `Password for <account>` (the `%p` from sudo's prompt) and named in the prompt subtitle. |
 | `field_label` | string | `Password` (elevation) or `Value` (secret) | Overrides the field label. |
 | `hint` | string | none | `Expected format: ...` |
-| `footer` | string | `The password goes only to sudo. clud never stores it.` | Footer line. |
+| `footer` | string | `Your password goes only to sudo and is never stored.` | Footer line. |
 | `requester` | string | none | `Requested by ...` |
 | `multiline` | bool | `false` | Enter inserts a line and Ctrl/Cmd+Enter submits. |
 | `attempt`, `max_attempts` | int | `1`, `3` | Attempt counter text. |
@@ -153,24 +153,25 @@ lokr  -> J {"type":"closed"}                       (exit 0)
 The OS decides whether a window gets focus. lokr reports what happened
 through the `focused` and `banner` events, and every platform has the same
 fallback (R5): `focused:false`, the "Click this window to type your password"
-banner, and a field that is drawn inactive with no caret. One click activates
-the window, and the field then has focus with a blinking caret.
+banner, and a field that hides its caret while the window is inactive. One
+click activates the window, and the field then has focus with a blinking caret.
 
-| Platform | lokr 0.1.3 | Planned for kernal-api 0.1.49 (forge-ci/kernal-api#752) |
+| Platform | lokr 0.1.3–0.1.4 (`kernal-api 0.1.48`) | lokr 0.1.5+ (`kernal-api 0.1.49`, forge-ci/kernal-api#752) |
 |---|---|---|
-| Wayland | When the window is created, eframe reads `XDG_ACTIVATION_TOKEN` (or `DESKTOP_STARTUP_ID`) from the environment, applies it and then clears it. Pass a token through if clud inherited one. Wayland offers no other way to take focus. | adds an xdg-activation attention request when focus is refused |
-| X11 | `DESKTOP_STARTUP_ID` when present; always-on-top | adds a `_NET_ACTIVE_WINDOW` request and the urgency hint |
-| Windows | always-on-top only. The caller should still call `AllowSetForegroundWindow(child_pid)` before spawning. | adds the foreground-lock workaround and `SetForegroundWindow`, with `FlashWindowEx` when refused |
-| macOS | always-on-top (floating) only | adds `activateIgnoringOtherApps` and `makeKeyAndOrderFront`, with a Dock bounce when refused |
+| Wayland | Activation token (`XDG_ACTIVATION_TOKEN` / `DESKTOP_STARTUP_ID`) when present; always-on-top | Adds explicit focus request on frame 1 + 0.3 s retry and an urgency/attention request when focus is refused |
+| X11 | `DESKTOP_STARTUP_ID` when present; always-on-top | Adds `_NET_ACTIVE_WINDOW` activation request on frame 1 + 0.3 s retry and the urgency hint when focus is refused |
+| Windows | Always-on-top only (caller also calls `AllowSetForegroundWindow(child_pid)`) | Adds `BringWindowToTop` / `SetForegroundWindow` on frame 1 + 0.3 s retry and `FlashWindowEx` when focus is refused |
+| macOS | Always-on-top (floating) only | Adds `activateIgnoringOtherApps` and `makeKeyAndOrderFront` on frame 1 + 0.3 s retry, with a critical Dock bounce when refused |
 
-The protocol does not change when the kernal-api 0.1.49 additions land. Only
-the share of sessions that report `focused:true` changes.
+The wire protocol does not change in lokr 0.1.5; `field_focused` now tracks
+`SecretInput::focused` directly from the widget.
 
 ## Accessibility
 
-lokr 0.1.3 builds on kernal-api 0.1.48, whose eframe has no AccessKit, so
-screen readers do not see the window. With kernal-api 0.1.49
-(forge-ci/kernal-api#752) the field becomes an AccessKit password input named
-by its label (`Password for alice`), with no value. The masked dots are
-painted rather than labelled, so no node carries the secret or its length.
-The headline, error lines and banner are ordinary text nodes.
+lokr 0.1.5+ builds on `kernal-api 0.1.49` (forge-ci/kernal-api#752) and draws
+the secret field via `Frame::secret_input_labelled`. The field is exposed to
+AccessKit as a `PasswordInput` named by its label (e.g. `Password for alice`),
+with no value. Masked dots are painted rather than drawn as text labels, so no
+accessibility node carries the secret or its length. The headline, subtitle,
+command box, radio options, error lines and banner are ordinary accessible
+controls.

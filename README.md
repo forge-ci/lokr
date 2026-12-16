@@ -37,7 +37,7 @@ waiting on a dialog hidden behind others.
 password *is* expected: the window is titled "administrator (sudo) password",
 the fixed line reads **This is your account password. It goes only to sudo.**
 instead of the warning above, the button reads
-"Authorize", and the window is a compact fixed-size prompt (Enter submits,
+"OK", and the window is a compact fixed-size prompt (Enter submits,
 Escape cancels). If a Wayland window cannot open, lokr retries over X11 before
 falling back to the terminal.
 

@@ -333,12 +333,12 @@ fn elevation_flag_selects_the_sudo_dialog_text() {
     let sudo = parse(&["--elevation"]);
     assert!(sudo.elevation);
     assert_eq!(sudo.warning(), lokr::request::ELEVATION_WARNING);
-    assert_eq!(lokr::request_ui::submit_label(&sudo), "Authorize");
+    assert_eq!(lokr::request_ui::submit_label(&sudo), "OK");
     assert!(lokr::request_ui::window_title(&sudo).contains("sudo"));
     let plain = parse(&[]);
     assert!(!plain.elevation);
     assert_eq!(plain.warning(), lokr::request::WARNING);
-    assert_eq!(lokr::request_ui::submit_label(&plain), "Store");
+    assert_eq!(lokr::request_ui::submit_label(&plain), "OK");
     // The flag may appear once.
     assert!(Request::parse(
         [
