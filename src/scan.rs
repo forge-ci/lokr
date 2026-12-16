@@ -54,11 +54,16 @@ pub fn parse_env_names(text: &str) -> Vec<String> {
 
 /// Every secret this user's account can see, without keeping any value.
 pub fn scan() -> Vec<Entry> {
+    scan_with_snapshot(&crate::env::Snapshot::capture())
+}
+
+/// Every secret visible under `snapshot`, without keeping any value.
+pub fn scan_with_snapshot(snapshot: &crate::env::Snapshot) -> Vec<Entry> {
     let mut found = BTreeSet::new();
     let mut add = |name: String, kind: &'static str, location: String| {
         found.insert((name, kind, location));
     };
-    for (name, value) in std::env::vars_os() {
+    for (name, value) in snapshot.raw_pairs() {
         if let Some(name) = name.to_str() {
             if !value.is_empty() && is_secret_name(name) {
                 add(name.to_string(), "env", "this session".to_string());
@@ -66,7 +71,7 @@ pub fn scan() -> Vec<Entry> {
         }
     }
     scan_processes(&mut add);
-    if let Some(home) = home() {
+    if let Some(home) = snapshot.user_home() {
         for path in dotenv_files(&home) {
             if let Ok(text) = std::fs::read_to_string(&path) {
                 for name in parse_env_names(&text) {
@@ -92,7 +97,7 @@ pub fn scan() -> Vec<Entry> {
         }
     }
     for (name, service, user) in KEYRING_ENTRIES {
-        if keyring_has(service, user) {
+        if keyring_has(snapshot, service, user) {
             add(name.to_string(), "keyring", format!("{service} / {user}"));
         }
     }
@@ -152,12 +157,6 @@ fn scan_processes(add: &mut impl FnMut(String, &'static str, String)) {
 #[cfg(not(target_os = "linux"))]
 fn scan_processes(_add: &mut impl FnMut(String, &'static str, String)) {}
 
-fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-}
-
 /// `~/.env`, `~/.<tool>/.env` and `~/.config/<tool>/{.env,*.env}`.
 fn dotenv_files(home: &Path) -> Vec<PathBuf> {
     let mut files = vec![home.join(".env")];
@@ -189,16 +188,14 @@ fn children(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Asks the `keyring` CLI, discarding the value. A hang counts as absent.
-fn keyring_has(service: &str, user: &str) -> bool {
+fn keyring_has(snapshot: &crate::env::Snapshot, service: &str, user: &str) -> bool {
     // Python keyring backends may open unlock dialogs. Never probe during normal
     // catalog scans or tests: an explicit interactive opt-in is required.
-    if crate::request::interaction_disabled()
-        || std::env::var_os("LOKR_SCAN_KEYRING").as_deref() != Some(std::ffi::OsStr::new("1"))
-    {
+    if crate::request::interaction_disabled() || !snapshot.scan_keyring() {
         return false;
     }
     let mut candidates = vec![PathBuf::from("keyring")];
-    if let Some(home) = home() {
+    if let Some(home) = snapshot.user_home() {
         candidates.push(home.join(".venv/bin/keyring"));
     }
     candidates.into_iter().any(|program| {

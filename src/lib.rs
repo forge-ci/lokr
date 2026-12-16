@@ -3,6 +3,7 @@
 
 mod daemon;
 pub mod dialog;
+pub mod env;
 mod mcp;
 pub mod protocol;
 pub mod request;
@@ -13,7 +14,7 @@ pub mod session_ui;
 
 pub use daemon::{catalog_path, ensure_daemon, load_catalog, run_daemon};
 pub use mcp::{handle_message, serve_stdio, ServerOptions};
-pub use scan::{is_secret_name, parse_env_names, scan};
+pub use scan::{is_secret_name, parse_env_names, scan, scan_with_snapshot};
 
 use kernal_api::json::{encode, Layout, Value};
 use std::collections::BTreeMap;

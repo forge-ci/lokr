@@ -13,6 +13,7 @@ COMMANDS: tuple[tuple[str, ...], ...] = (
     ("uv", "run", "--no-project", "--with", "ruff==0.16.7", "ruff", "check", "."),
     ("uv", "run", "--no-project", "--with", "ruff==0.16.7", "ruff", "format", "--check", "."),
     ("uv", "run", "--no-project", "--with", "basedpyright==1.40.2", "basedpyright"),
+    (sys.executable, "ci/env_lint.py"),
 )
 
 
