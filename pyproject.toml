@@ -1,0 +1,12 @@
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.basedpyright]
+include = ["ci", "tools"]
+extraPaths = ["ci"]
+pythonVersion = "3.12"
+typeCheckingMode = "basic"
