@@ -114,6 +114,23 @@ pub fn snapshot_dialog_with_state(
     mode: ThemeMode,
     show_full_command: bool,
 ) -> Result<gfx::Snapshot, gfx::GfxError> {
+    snapshot_dialog_with_options(
+        dialog,
+        mode,
+        show_full_command,
+        &gfx::SnapshotOptions::default(),
+    )
+}
+
+/// Render one offscreen snapshot of `dialog` with explicit [`gfx::SnapshotOptions`]
+/// (e.g., 150%/200% HiDPI `scale_factor` or an injected `time_secs` clock for
+/// deterministic caret-blink golden tests).
+pub fn snapshot_dialog_with_options(
+    dialog: Dialog,
+    mode: ThemeMode,
+    show_full_command: bool,
+    snapshot_options: &gfx::SnapshotOptions,
+) -> Result<gfx::Snapshot, gfx::GfxError> {
     let (width, height) = dialog_size(&dialog);
     struct StaticPreview {
         dialog: Dialog,
@@ -139,7 +156,7 @@ pub fn snapshot_dialog_with_state(
         value: Zeroizing::new(String::with_capacity(64)),
         show_full_command,
     };
-    gfx::snapshot(&options, &mut app)
+    gfx::snapshot_with(&options, snapshot_options, &mut app)
 }
 
 fn window_title(shared: &Shared) -> &'static str {
