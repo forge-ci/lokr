@@ -797,9 +797,14 @@ fn redesigned_dialogs_render_clean_snapshots_in_dark_and_light() {
     }
 }
 
-fn assert_non_blank_snapshot(shot: &kernal_api::gfx::Snapshot, label: &str) {
-    assert_eq!(shot.width(), 460, "{label}: width");
-    assert!(shot.height() >= 220, "{label}: height {}", shot.height());
+fn assert_non_blank_scaled_snapshot(
+    shot: &kernal_api::gfx::Snapshot,
+    expected_w: u32,
+    min_h: u32,
+    label: &str,
+) {
+    assert_eq!(shot.width(), expected_w, "{label}: width");
+    assert!(shot.height() >= min_h, "{label}: height {}", shot.height());
     let expected_bytes = (shot.width() as usize) * (shot.height() as usize) * 4;
     assert_eq!(shot.rgba().len(), expected_bytes, "{label}: rgba len");
     let first = &shot.rgba()[..3];
@@ -810,6 +815,10 @@ fn assert_non_blank_snapshot(shot: &kernal_api::gfx::Snapshot, label: &str) {
         .iter()
         .any(|px| &px[..3] != first);
     assert!(has_contrast, "{label}: snapshot must not be blank/uniform");
+}
+
+fn assert_non_blank_snapshot(shot: &kernal_api::gfx::Snapshot, label: &str) {
+    assert_non_blank_scaled_snapshot(shot, 460, 220, label);
 }
 
 fn mean_luma(shot: &kernal_api::gfx::Snapshot) -> f64 {
@@ -1032,6 +1041,123 @@ fn l1_snapshots_cover_all_states_themes_long_command_and_non_latin() {
         snapshot_dialog_with_state(make_secret(), ThemeMode::Light, false).expect("secret-light");
     assert_non_blank_snapshot(&secret_dark, "secret-dark");
     assert_non_blank_snapshot(&secret_light, "secret-light");
+}
+
+/// #3307 Stage 5 L1: offscreen snapshots at 150% and 200% HiDPI scale factors
+/// in both dark and light themes produce exact scaled pixel dimensions,
+/// non-blank rendered UI, and distinct theme luminance.
+#[test]
+fn l1_hidpi_150_and_200_percent_scale_snapshots() {
+    use kernal_api::gfx::{SnapshotOptions, ThemeMode};
+    use lokr::session_ui::{dialog_size, snapshot_dialog_with_options};
+
+    let (logical_w, logical_h) = dialog_size(&focused_elevation_dialog());
+    for scale in [1.5_f32, 2.0_f32] {
+        let expected_w = (logical_w * scale).round() as u32;
+        let expected_h = (logical_h * scale).round() as u32;
+        let opts = SnapshotOptions::new().scale_factor(scale);
+
+        let dark =
+            snapshot_dialog_with_options(focused_elevation_dialog(), ThemeMode::Dark, false, &opts)
+                .expect("hidpi dark elevation");
+        let light = snapshot_dialog_with_options(
+            focused_elevation_dialog(),
+            ThemeMode::Light,
+            false,
+            &opts,
+        )
+        .expect("hidpi light elevation");
+
+        assert_eq!(
+            (dark.width(), dark.height()),
+            (expected_w, expected_h),
+            "dark HiDPI {scale}x physical dimensions must match logical*scale"
+        );
+        assert_eq!(
+            (light.width(), light.height()),
+            (expected_w, expected_h),
+            "light HiDPI {scale}x physical dimensions must match logical*scale"
+        );
+        let min_h = (220.0 * scale).round() as u32;
+        assert_non_blank_scaled_snapshot(
+            &dark,
+            expected_w,
+            min_h,
+            &format!("elevation-dark-{scale}x"),
+        );
+        assert_non_blank_scaled_snapshot(
+            &light,
+            expected_w,
+            min_h,
+            &format!("elevation-light-{scale}x"),
+        );
+        assert!(
+            mean_luma(&dark) < 90.0 && mean_luma(&light) > 180.0,
+            "HiDPI {scale}x dark ({:.1}) and light ({:.1}) themes must keep distinct luminance",
+            mean_luma(&dark),
+            mean_luma(&light),
+        );
+    }
+}
+
+/// #3307 Stage 5 L1: injected snapshot clock toggles the focused password field's
+/// caret between its visible (`t=0.0 s`) and hidden (`t=1.2 s`) blink phases
+/// deterministically, proving keyboard focus lands inside the password input.
+#[test]
+fn l1_caret_blink_toggles_between_visible_and_hidden_phases() {
+    use kernal_api::gfx::{SnapshotOptions, ThemeMode};
+    use lokr::session_ui::snapshot_dialog_with_options;
+
+    for scale in [1.0_f32, 2.0_f32] {
+        let opts_on = SnapshotOptions::new().scale_factor(scale).time_secs(0.0);
+        let opts_off = SnapshotOptions::new().scale_factor(scale).time_secs(1.2);
+
+        let shot_on_a = snapshot_dialog_with_options(
+            focused_elevation_dialog(),
+            ThemeMode::Dark,
+            false,
+            &opts_on,
+        )
+        .expect("caret-on snapshot a");
+        let shot_on_b = snapshot_dialog_with_options(
+            focused_elevation_dialog(),
+            ThemeMode::Dark,
+            false,
+            &opts_on,
+        )
+        .expect("caret-on snapshot b");
+        let shot_off = snapshot_dialog_with_options(
+            focused_elevation_dialog(),
+            ThemeMode::Dark,
+            false,
+            &opts_off,
+        )
+        .expect("caret-off snapshot");
+
+        assert_eq!(
+            shot_on_a.rgba(),
+            shot_on_b.rgba(),
+            "injected clock at {scale}x must be deterministic across identical captures"
+        );
+        assert_eq!(
+            (shot_on_a.width(), shot_on_a.height()),
+            (shot_off.width(), shot_off.height())
+        );
+
+        let diff_pixels = shot_on_a
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(shot_off.rgba().as_chunks::<4>().0.iter())
+            .filter(|(a, b)| a != b)
+            .count();
+        let max_caret_pixels = (400.0 * scale * scale) as usize;
+        assert!(
+            diff_pixels > 10 && diff_pixels < max_caret_pixels,
+            "expected localized caret blink diff at {scale}x (t=0.0 vs t=1.2), got {diff_pixels} differing pixels"
+        );
+    }
 }
 
 /// #3121 §8.1 L3: real `lokr request --session` binary under a private software-rendered

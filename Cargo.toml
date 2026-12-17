@@ -10,7 +10,7 @@ repository = "https://github.com/forge-ci/lokr"
 authors = ["Zach Vorhies"]
 
 [dependencies]
-kernal-api = { version = "=0.1.49", default-features = false, features = ["json", "gfx-egui"] }
+kernal-api = { git = "https://github.com/forge-ci/kernal-api.git", rev = "bfb7b657d4d273b9eac0dedf9e4452344a93862d", default-features = false, features = ["json", "gfx-egui"] }
 
 regex = "1"
 zeroize = "1"
