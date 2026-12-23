@@ -869,8 +869,9 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "kernal-api"
-version = "0.1.49"
-source = "git+https://github.com/forge-ci/kernal-api.git?rev=bfb7b657d4d273b9eac0dedf9e4452344a93862d#bfb7b657d4d273b9eac0dedf9e4452344a93862d"
+version = "0.1.50"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fdcb31462e1b5ae8d441dfaeb09c0d0813f4c53df1f8a4e3d48f7474a8fafbb1"
 dependencies = [
  "blake3",
  "egui",
@@ -969,7 +970,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lokr"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "kernal-api",
  "keyring",
@@ -977,6 +978,7 @@ dependencies = [
  "regex",
  "rpassword",
  "tempfile",
+ "x11rb",
  "zeroize",
 ]
 

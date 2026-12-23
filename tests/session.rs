@@ -1284,3 +1284,319 @@ fn l3_real_window_maps_and_reports_status_under_xvfb() {
     assert!(saw_timeout, "deadline_secs=2 must emit timeout");
     assert_eq!(status.code(), Some(4), "timeout must exit 4");
 }
+
+/// #21 / kernal-api#772: real `lokr request --session` binary under private Xvfb
+/// receives a pasted secret from an X11 `CLIPBOARD` owner on `Ctrl+V` and submits
+/// the exact bytes on `Enter`. Skips cleanly when `Xvfb` is absent.
+#[cfg(target_os = "linux")]
+#[test]
+fn l3_real_window_pastes_clipboard_on_ctrl_v_under_xvfb() {
+    use lokr::protocol::Status;
+    use std::io::Write;
+    use std::path::Path;
+    use std::process::{Child, Command, Stdio};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::{
+        AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, FocusInEvent, KeyButMask,
+        KeyPressEvent, KeyReleaseEvent, NotifyDetail, NotifyMode, PropMode, SelectionNotifyEvent,
+        WindowClass, FOCUS_IN_EVENT, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, SELECTION_NOTIFY_EVENT,
+    };
+    use x11rb::protocol::Event as XEvent;
+    use x11rb::rust_connection::RustConnection;
+    use x11rb::wrapper::ConnectionExt as _;
+
+    if Command::new("Xvfb").arg("-help").output().is_err() {
+        eprintln!("skipping L3 Xvfb paste test: Xvfb not installed on host");
+        return;
+    }
+
+    struct KillOnDrop(Child);
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let display_num = (130..=159)
+        .find(|n| {
+            !Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
+                && !Path::new(&format!("/tmp/.X{n}-lock")).exists()
+        })
+        .expect("free X11 display number in 130..=159");
+    let display = format!(":{display_num}");
+    let sock_path = format!("/tmp/.X11-unix/X{display_num}");
+
+    let _xvfb = KillOnDrop(
+        Command::new("Xvfb")
+            .args([&display, "-screen", "0", "1024x768x24", "-nolisten", "tcp"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn private Xvfb"),
+    );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !Path::new(&sock_path).exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(Path::new(&sock_path).exists(), "Xvfb socket missing");
+
+    let secret_payload = "synthetic-paste-secret-42";
+    let served = Arc::new(AtomicBool::new(false));
+    let stop_owner = Arc::new(AtomicBool::new(false));
+
+    // Own CLIPBOARD on the private Xvfb display and answer UTF8_STRING requests.
+    let (owner_conn, owner_screen) =
+        RustConnection::connect(Some(&display)).expect("connect clipboard owner to Xvfb");
+    let root = owner_conn.setup().roots[owner_screen].root;
+    let owner_win = owner_conn.generate_id().unwrap();
+    owner_conn
+        .create_window(
+            x11rb::COPY_DEPTH_FROM_PARENT,
+            owner_win,
+            root,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            0,
+            &CreateWindowAux::new(),
+        )
+        .unwrap();
+    let clipboard_atom = owner_conn
+        .intern_atom(false, b"CLIPBOARD")
+        .unwrap()
+        .reply()
+        .unwrap()
+        .atom;
+    let utf8_atom = owner_conn
+        .intern_atom(false, b"UTF8_STRING")
+        .unwrap()
+        .reply()
+        .unwrap()
+        .atom;
+    owner_conn
+        .set_selection_owner(owner_win, clipboard_atom, x11rb::CURRENT_TIME)
+        .unwrap();
+    owner_conn.flush().unwrap();
+
+    let served_bg = Arc::clone(&served);
+    let stop_bg = Arc::clone(&stop_owner);
+    let owner_thread = std::thread::spawn(move || {
+        while !stop_bg.load(Ordering::Relaxed) {
+            while let Ok(Some(ev)) = owner_conn.poll_for_event() {
+                if let XEvent::SelectionRequest(req) = ev {
+                    let prop = if req.property == 0 {
+                        req.target
+                    } else {
+                        req.property
+                    };
+                    let granted =
+                        if req.target == utf8_atom || req.target == u32::from(AtomEnum::STRING) {
+                            let _ = owner_conn.change_property8(
+                                PropMode::REPLACE,
+                                req.requestor,
+                                prop,
+                                req.target,
+                                secret_payload.as_bytes(),
+                            );
+                            served_bg.store(true, Ordering::SeqCst);
+                            prop
+                        } else {
+                            0
+                        };
+                    let notify = SelectionNotifyEvent {
+                        response_type: SELECTION_NOTIFY_EVENT,
+                        sequence: 0,
+                        time: req.time,
+                        requestor: req.requestor,
+                        selection: req.selection,
+                        target: req.target,
+                        property: granted,
+                    };
+                    let _ =
+                        owner_conn.send_event(false, req.requestor, EventMask::NO_EVENT, notify);
+                    let _ = owner_conn.flush();
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    });
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lokr"));
+    command
+        .args(["request", "--session", "--fd", "stdio"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    lokr::env::ChildEnv::new()
+        .set(lokr::env::ChildKey::Display, &display)
+        .set(lokr::env::ChildKey::LibglAlwaysSoftware, "1")
+        .remove(lokr::env::ChildKey::WaylandDisplay)
+        .remove(lokr::env::ChildKey::WaylandSocket)
+        .remove(lokr::env::ChildKey::LokrTestMode)
+        .apply(&mut command);
+    let mut child = command.spawn().expect("spawn lokr under Xvfb");
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+
+    let Some(Frame::Json(hello)) = protocol::read_frame(&mut stdout).unwrap() else {
+        panic!("expected hello frame");
+    };
+    assert_eq!(outgoing_from_json(hello).unwrap(), Outgoing::Hello);
+
+    let mut req = full_elevation_open();
+    req.deadline_secs = Some(5);
+    let mut wire = Vec::new();
+    protocol::write_json(&mut wire, &Incoming::Open(Box::new(req)).to_json()).unwrap();
+    stdin.write_all(&wire).unwrap();
+    stdin.flush().unwrap();
+
+    // Wait until lokr maps its window and draws its first frame.
+    while let Some(Frame::Json(msg)) = protocol::read_frame(&mut stdout).unwrap() {
+        match outgoing_from_json(msg).unwrap() {
+            Outgoing::Status(Status::FirstFrameMs(_)) => break,
+            Outgoing::Unavailable { reason } => panic!("Xvfb window unavailable: {reason}"),
+            _ => {}
+        }
+    }
+
+    // Locate lokr's window and send FocusIn + Ctrl+V, then Enter once pasted.
+    let (drv, drv_screen) = RustConnection::connect(Some(&display)).unwrap();
+    let drv_root = drv.setup().roots[drv_screen].root;
+    let lokr_win = drv
+        .query_tree(drv_root)
+        .unwrap()
+        .reply()
+        .unwrap()
+        .children
+        .into_iter()
+        .find(|&w| w != owner_win)
+        .expect("lokr window in Xvfb root children");
+
+    let find_keycode = |target_sym: u32| -> u8 {
+        let min = drv.setup().min_keycode;
+        let count = drv.setup().max_keycode - min + 1;
+        let map = drv
+            .get_keyboard_mapping(min, count)
+            .unwrap()
+            .reply()
+            .unwrap();
+        let stride = usize::from(map.keysyms_per_keycode);
+        for offset in 0..usize::from(count) {
+            if map.keysyms.get(offset * stride) == Some(&target_sym) {
+                return min + offset as u8;
+            }
+        }
+        panic!("keysym {target_sym:#x} not found in Xvfb keymap");
+    };
+    let v_code = find_keycode(0x0076);
+    let ret_code = find_keycode(0xff0d);
+
+    let send_key = |detail: u8, state: KeyButMask| {
+        let press = KeyPressEvent {
+            response_type: KEY_PRESS_EVENT,
+            detail,
+            sequence: 0,
+            time: 0,
+            root: drv_root,
+            event: lokr_win,
+            child: 0,
+            root_x: 100,
+            root_y: 100,
+            event_x: 100,
+            event_y: 100,
+            state,
+            same_screen: true,
+        };
+        let release = KeyReleaseEvent {
+            response_type: KEY_RELEASE_EVENT,
+            detail,
+            sequence: 0,
+            time: 0,
+            root: drv_root,
+            event: lokr_win,
+            child: 0,
+            root_x: 100,
+            root_y: 100,
+            event_x: 100,
+            event_y: 100,
+            state,
+            same_screen: true,
+        };
+        drv.send_event(false, lokr_win, EventMask::KEY_PRESS, press)
+            .unwrap();
+        drv.send_event(false, lokr_win, EventMask::KEY_RELEASE, release)
+            .unwrap();
+        drv.flush().unwrap();
+    };
+
+    drv.send_event(
+        false,
+        lokr_win,
+        EventMask::FOCUS_CHANGE,
+        FocusInEvent {
+            response_type: FOCUS_IN_EVENT,
+            detail: NotifyDetail::ANCESTOR,
+            sequence: 0,
+            event: lokr_win,
+            mode: NotifyMode::NORMAL,
+        },
+    )
+    .unwrap();
+    drv.flush().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(80));
+
+    send_key(v_code, KeyButMask::CONTROL);
+    let paste_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !served.load(Ordering::SeqCst) && std::time::Instant::now() < paste_deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // Give lokr one frame to ingest SelectionNotify before submitting.
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    send_key(ret_code, KeyButMask::default());
+
+    let mut received_secret: Option<Vec<u8>> = None;
+    while let Some(frame) = protocol::read_frame(&mut stdout).unwrap() {
+        match frame {
+            Frame::Secret(bytes) => {
+                received_secret = Some(bytes.to_vec());
+                let mut accept = Vec::new();
+                protocol::write_json(&mut accept, &Incoming::Accepted.to_json()).unwrap();
+                let _ = stdin.write_all(&accept);
+                let _ = stdin.flush();
+                break;
+            }
+            Frame::Json(msg) => {
+                if matches!(
+                    outgoing_from_json(msg).unwrap(),
+                    Outgoing::TimedOut | Outgoing::Cancelled | Outgoing::Closed
+                ) {
+                    break;
+                }
+            }
+        }
+    }
+
+    stop_owner.store(true, Ordering::SeqCst);
+    let _ = owner_thread.join();
+    drop(stdin);
+    let _ = child.wait();
+
+    assert!(
+        served.load(Ordering::SeqCst),
+        "lokr never requested CLIPBOARD on Ctrl+V"
+    );
+    assert_eq!(
+        received_secret.as_deref(),
+        Some(secret_payload.as_bytes()),
+        "pasted clipboard text must be submitted verbatim"
+    );
+}
