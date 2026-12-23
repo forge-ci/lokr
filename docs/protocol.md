@@ -166,6 +166,17 @@ click activates the window, and the field then has focus with a blinking caret.
 The wire protocol does not change in lokr 0.1.5; `field_focused` now tracks
 `SecretInput::focused` directly from the widget.
 
+## Paste
+
+lokr 0.1.6+ accepts a pasted password or secret: Ctrl+V (Cmd+V on macOS),
+Shift+Insert, or right-click → **Paste** reads the system clipboard into the
+masked field (forge-ci/kernal-api#772, forge-ci/kernal-api#773,
+forge-ci/lokr#21). The context menu offers Paste only (never Copy or Cut). The
+clipboard is read only in response to that shortcut or menu action; the
+X11/Wayland PRIMARY selection is never used, and a clipboard over 1 MiB is
+ignored. The pasted text is held and erased like typed input. The wire protocol
+does not change.
+
 ## Accessibility
 
 lokr 0.1.5+ builds on `kernal-api 0.1.49` (forge-ci/kernal-api#752) and draws
