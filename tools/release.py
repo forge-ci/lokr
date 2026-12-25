@@ -105,6 +105,9 @@ def build(target: str, output: Path, version: str) -> dict:
         )
     )
     if target.endswith("windows-msvc"):
+        # RUSTFLAGS replaces the [build] rustflags of .cargo/config.toml, so it
+        # repeats their leading `--cfg tokio_unstable` (RUST-042).
+        child_env.lead_with_fleet_rustflags()
         child_env.append_flag(ReleaseEnvKey.RUSTFLAGS, "-C target-feature=+crt-static")
     run(["soldr", "prepare", "--target", target], env=child_env.export())
     run(
