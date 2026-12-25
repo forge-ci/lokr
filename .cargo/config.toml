@@ -1,0 +1,8 @@
+# Fleet rule RUST-042 (forge-ci/ci.yml, forge-ci/soldr#5351): every rustflags
+# source starts with `--cfg tokio_unstable`, so all fleet builds share one
+# compile-cache key. Cargo takes the first of CARGO_ENCODED_RUSTFLAGS,
+# RUSTFLAGS, [target.*] and [build] rustflags and does not merge them: any
+# other source this repo sets (tools/release.py) repeats the same two leading
+# elements.
+[build]
+rustflags = ["--cfg", "tokio_unstable"]

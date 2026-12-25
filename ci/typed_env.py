@@ -11,6 +11,9 @@ import os
 from collections.abc import Mapping
 from enum import StrEnum
 
+# The two leading elements of `[build] rustflags` in .cargo/config.toml.
+FLEET_RUSTFLAGS = "--cfg tokio_unstable"
+
 
 class ReleaseEnvKey(StrEnum):
     """Closed enum of environment keys managed by lokr Python tooling."""
@@ -61,6 +64,17 @@ class ChildEnv:
     def append_flag(self, key: ReleaseEnvKey, flag: str) -> ChildEnv:
         current = self._values.get(str(key), "")
         self._values[str(key)] = f"{current} {flag}".strip()
+        return self
+
+    def lead_with_fleet_rustflags(self) -> ChildEnv:
+        """Make RUSTFLAGS start with the fleet flags (RUST-042, #24).
+
+        RUSTFLAGS replaces `.cargo/config.toml` rustflags instead of merging
+        with them, so a child that sets it has to carry the fleet flags itself.
+        """
+        current = self._values.get(str(ReleaseEnvKey.RUSTFLAGS), "")
+        if current.split()[:2] != FLEET_RUSTFLAGS.split():
+            self._values[str(ReleaseEnvKey.RUSTFLAGS)] = f"{FLEET_RUSTFLAGS} {current}".strip()
         return self
 
     def export(self) -> dict[str, str]:
