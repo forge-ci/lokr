@@ -62,8 +62,17 @@ targets = [
 ]
 
 
-# lokr has no Dylint lint libraries, so there is no dylint step to run
-# (rust-nightly-versions.v1.json does map Rust 1.98 now). Lint with fmt and
-# clippy only (soldr#3958).
+# lokr has no Dylint lint libraries, so there is no dylint step to run.
+# Unified Rust + Python + typed-env lint via `soldr lint` (forge-ci/ci.yml#775).
 [workspace.metadata.soldr.lint]
-steps = ["fmt", "clippy"]
+steps = ["fmt", "clippy", "python"]
+
+[workspace.metadata.soldr.lint.python]
+paths = ["ci", "tools"]
+ruff = { check = true, black = true, isort = true, version = "0.15.18" }
+basedpyright = { mode = "all", version = "1.40.2" }
+
+[[workspace.metadata.soldr.lint.check]]
+name = "env-lint"
+run = ["python3", "ci/env_lint.py"]
+inputs = ["src/**/*.rs", "tests/**/*.rs", "ci/**/*.py", "tools/**/*.py"]
