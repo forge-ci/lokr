@@ -977,6 +977,8 @@ dependencies = [
  "libc",
  "regex",
  "rpassword",
+ "serde",
+ "serde_json",
  "tempfile",
  "x11rb",
  "zeroize",
