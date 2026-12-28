@@ -1,10 +1,12 @@
 //! Native masked window and controlling-terminal fallback.
 use crate::request::{Prompt, Request, RequestError, Validation, FORMAT_ERROR};
+#[cfg(feature = "gui")]
 use kernal_api::gfx::{
     self, App, Event, Frame, Icon, Key, Placement, TextRole, TextStyle, Theme, ThemeMode,
     WindowOptions,
 };
 use std::io::Write;
+#[cfg(feature = "gui")]
 use std::sync::{Arc, Mutex};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -15,53 +17,61 @@ impl Prompt for SystemPrompt {
         if crate::request::interaction_disabled() {
             return Err(RequestError);
         }
-        #[cfg(target_os = "linux")]
-        if !crate::env::Snapshot::capture().has_linux_display() {
-            return TtyPrompt.collect(request, validation);
+        #[cfg(not(feature = "gui"))]
+        {
+            TtyPrompt.collect(request, validation)
         }
-        let output = Arc::new(Mutex::new(Ok(None)));
-        // A request blocks its caller; a window hidden behind others looks
-        // like a hang, so every request asks to stay above ordinary windows.
-        // Compact and fixed-size: a password prompt, not a form.
-        let (width, height) = window_size(request);
-        let open = |request: &Request| -> Result<(), ()> {
-            let validation = Validation::new(request.pattern.as_deref()).map_err(|_| ())?;
-            let options = WindowOptions::new(window_title(request))
-                .size(width, height)
-                .placement(Placement::Centered)
-                .resizable(false)
-                .always_on_top(true)
-                .theme(Theme::with_mode(ThemeMode::FollowSystem));
-            gfx::run(
-                options,
-                Window {
-                    request: request.clone(),
-                    validation,
-                    value: Zeroizing::new(String::with_capacity(65536)),
-                    error: false,
-                    first_frame: true,
-                    output: output.clone(),
-                },
-            )
-            .map_err(|_| ())
-        };
-        let mut opened = open(request);
-        // F5: a Wayland window can fail to open (libwayland-client missing
-        // under nix-ld). The same binary opens through XWayland, so retry
-        // there before giving up to the terminal.
-        if opened.is_err() && should_retry_over_x11() {
-            crate::env::clear_wayland_for_x11_retry();
-            opened = open(request);
+        #[cfg(feature = "gui")]
+        {
+            #[cfg(target_os = "linux")]
+            if !crate::env::Snapshot::capture().has_linux_display() {
+                return TtyPrompt.collect(request, validation);
+            }
+            let output = Arc::new(Mutex::new(Ok(None)));
+            // A request blocks its caller; a window hidden behind others looks
+            // like a hang, so every request asks to stay above ordinary windows.
+            // Compact and fixed-size: a password prompt, not a form.
+            let (width, height) = window_size(request);
+            let open = |request: &Request| -> Result<(), ()> {
+                let validation = Validation::new(request.pattern.as_deref()).map_err(|_| ())?;
+                let options = WindowOptions::new(window_title(request))
+                    .size(width, height)
+                    .placement(Placement::Centered)
+                    .resizable(false)
+                    .always_on_top(true)
+                    .theme(Theme::with_mode(ThemeMode::FollowSystem));
+                gfx::run(
+                    options,
+                    Window {
+                        request: request.clone(),
+                        validation,
+                        value: Zeroizing::new(String::with_capacity(65536)),
+                        error: false,
+                        first_frame: true,
+                        output: output.clone(),
+                    },
+                )
+                .map_err(|_| ())
+            };
+            let mut opened = open(request);
+            // F5: a Wayland window can fail to open (libwayland-client missing
+            // under nix-ld). The same binary opens through XWayland, so retry
+            // there before giving up to the terminal.
+            if opened.is_err() && should_retry_over_x11() {
+                crate::env::clear_wayland_for_x11_retry();
+                opened = open(request);
+            }
+            if opened.is_err() {
+                return TtyPrompt.collect(request, validation);
+            }
+            let answer = output.lock().map_err(|_| RequestError)?.take();
+            answer
         }
-        if opened.is_err() {
-            return TtyPrompt.collect(request, validation);
-        }
-        let answer = output.lock().map_err(|_| RequestError)?.take();
-        answer
     }
 }
 
 /// A failed Wayland open is worth retrying over X11 only when both are set.
+#[cfg(feature = "gui")]
 fn should_retry_over_x11() -> bool {
     let snap = crate::env::Snapshot::capture();
     x11_retry_possible(snap.wayland_display(), snap.display())
@@ -122,14 +132,17 @@ pub fn submit_label(_request: &Request) -> &'static str {
 }
 
 // Take the answer without ever cloning a credential.
+#[cfg(feature = "gui")]
 trait TakeAnswer {
     fn take(&mut self) -> Answer;
 }
+#[cfg(feature = "gui")]
 impl TakeAnswer for Answer {
     fn take(&mut self) -> Answer {
         std::mem::replace(self, Ok(None))
     }
 }
+#[cfg(feature = "gui")]
 struct Window {
     request: Request,
     validation: Validation,
@@ -138,6 +151,7 @@ struct Window {
     first_frame: bool,
     output: Arc<Mutex<Answer>>,
 }
+#[cfg(feature = "gui")]
 impl App for Window {
     fn frame(&mut self, frame: &mut Frame<'_>) {
         if self.first_frame {
@@ -225,6 +239,7 @@ impl App for Window {
     }
 }
 
+#[cfg(feature = "gui")]
 impl Window {
     // Return true only when the request has a final result.
     fn submit(&mut self) -> bool {

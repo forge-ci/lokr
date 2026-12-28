@@ -199,6 +199,7 @@ pub fn run(channel: Channel) -> i32 {
         });
         return UNAVAILABLE;
     }
+    #[cfg(feature = "gui")]
     if crate::session_ui::has_display() {
         match crate::session_ui::run_window(dialog, rx, writer.clone()) {
             Ok(outcome) => return outcome.code(),
