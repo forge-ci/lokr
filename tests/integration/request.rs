@@ -284,9 +284,9 @@ fn lowercase_service_title_is_specific_with_an_explanatory_message() {
 
 #[test]
 fn gui_backend_dependency_is_owned_by_kernal_api() {
-    let manifest = include_str!("../Cargo.toml");
+    let manifest = include_str!("../../Cargo.toml");
     assert!(!manifest.lines().any(|line| line.starts_with("eframe =")));
-    assert!(manifest.contains("\"gfx-egui\""));
+    assert!(manifest.contains("kernal-api/gfx-egui"));
 }
 
 #[test]
@@ -387,7 +387,7 @@ fn long_text_is_elided_to_fit_the_fixed_window() {
 /// #21 / kernal-api#772: real `lokr request` (`clud secret` / `request_ui`) under
 /// private Xvfb accepts a pasted secret from X11 `CLIPBOARD` on `Ctrl+V` and writes
 /// the exact bytes to `--to-file` on `Enter`. Skips cleanly when `Xvfb` is absent.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "gui"))]
 #[test]
 fn l3_request_ui_pastes_clipboard_on_ctrl_v_under_xvfb() {
     use std::path::Path;

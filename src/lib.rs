@@ -10,6 +10,7 @@ pub mod request;
 pub mod request_ui;
 mod scan;
 pub mod session;
+#[cfg(feature = "gui")]
 pub mod session_ui;
 pub mod vault;
 
