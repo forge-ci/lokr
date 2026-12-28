@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Local unified lint entrypoint backed by `soldr lint` and `zccache fp`.
 
-Runs `soldr lint --check` (Rust fmt + clippy, Python ruff + basedpyright, and
+Runs `soldr lint --check` (Rust fmt + clippy, Python ruff + pyrighter, and
 declared checks) with client-side two-layer fingerprint caching via
 `zccache fp --cache-file .cache/soldr-lint-fp.json`. Pass `--no-cache` to
 bypass the fingerprint cache.

@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,14 +20,31 @@ ROOT = Path(__file__).resolve().parents[1]
 RUST_ALLOW_PATHS = frozenset({"src/env.rs"})
 PY_ALLOW_PATHS = frozenset({"ci/typed_env.py"})
 
-_RUST_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    (
-        "ENV-001 direct std::env access (use crate::env::Snapshot)",
-        re.compile(r"\b(?:std::)?env::(?:var|var_os|vars|vars_os|set_var|remove_var)\s*\("),
+
+@dataclass(frozen=True)
+class RustEnvRule:
+    """Regex rule guarding against raw Rust environment access."""
+
+    message: str
+    pattern: re.Pattern[str]
+
+
+@dataclass(frozen=True)
+class Violation:
+    """Single source-line typed-env violation."""
+
+    line: int
+    message: str
+
+
+_RUST_PATTERNS: tuple[RustEnvRule, ...] = (
+    RustEnvRule(
+        message="ENV-001 direct std::env access (use crate::env::Snapshot)",
+        pattern=re.compile(r"\b(?:std::)?env::(?:var|var_os|vars|vars_os|set_var|remove_var)\s*\("),
     ),
-    (
-        "ENV-001 raw string Command::env/env_remove (use crate::env::ChildEnv)",
-        re.compile(r"\.(?:env|env_remove)\s*\(\s*\""),
+    RustEnvRule(
+        message="ENV-001 raw string Command::env/env_remove (use crate::env::ChildEnv)",
+        pattern=re.compile(r"\.(?:env|env_remove)\s*\(\s*\""),
     ),
 )
 
@@ -54,22 +72,22 @@ _PY_SPAWN = frozenset(
 )
 
 
-def rust_violations(source: str) -> list[tuple[int, str]]:
-    """Return `(line_no, message)` for raw env accesses in Rust source."""
-    findings: list[tuple[int, str]] = []
+def rust_violations(source: str) -> list[Violation]:
+    """Return violations for raw env accesses in Rust source."""
+    findings: list[Violation] = []
     for lineno, line in enumerate(source.splitlines(), start=1):
         stripped = line.lstrip()
         if stripped.startswith("//"):
             continue
         code = line.split("//", 1)[0]
-        for message, pattern in _RUST_PATTERNS:
-            if pattern.search(code):
-                findings.append((lineno, message))
+        for rule in _RUST_PATTERNS:
+            if rule.pattern.search(code):
+                findings.append(Violation(line=lineno, message=rule.message))
     return findings
 
 
-def python_violations(source: str) -> list[tuple[int, str]]:
-    """Return `(line_no, message)` for raw env accesses in Python source (ENV-002)."""
+def python_violations(source: str) -> list[Violation]:
+    """Return violations for raw env accesses in Python source (ENV-002)."""
     tree = ast.parse(source)
     aliases: dict[str, str] = {}
     lines: dict[int, str] = {}
@@ -105,7 +123,7 @@ def python_violations(source: str) -> list[tuple[int, str]]:
                     lines[kw.lineno] = (
                         "ENV-002 subprocess env= must pass ChildEnv.export() (use ci.typed_env)"
                     )
-    return sorted(lines.items())
+    return [Violation(line=lineno, message=msg) for lineno, msg in sorted(lines.items())]
 
 
 def audit_repo(root: Path = ROOT) -> list[str]:
@@ -119,8 +137,8 @@ def audit_repo(root: Path = ROOT) -> list[str]:
             rel = path.relative_to(root).as_posix()
             if rel in RUST_ALLOW_PATHS:
                 continue
-            for lineno, msg in rust_violations(path.read_text(encoding="utf-8")):
-                messages.append(f"{rel}:{lineno}: {msg}")
+            for violation in rust_violations(path.read_text(encoding="utf-8")):
+                messages.append(f"{rel}:{violation.line}: {violation.message}")
     for folder in ("ci", "tools"):
         base = root / folder
         if not base.is_dir():
@@ -129,8 +147,8 @@ def audit_repo(root: Path = ROOT) -> list[str]:
             rel = path.relative_to(root).as_posix()
             if rel in PY_ALLOW_PATHS or rel.startswith("ci/tests/"):
                 continue
-            for lineno, msg in python_violations(path.read_text(encoding="utf-8")):
-                messages.append(f"{rel}:{lineno}: {msg}")
+            for violation in python_violations(path.read_text(encoding="utf-8")):
+                messages.append(f"{rel}:{violation.line}: {violation.message}")
     return messages
 
 

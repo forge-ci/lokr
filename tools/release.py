@@ -1,6 +1,6 @@
 """Build checksum-pinned raw lokr release assets; never start interactive modes.
 
-Run with: uv run --no-project --python 3.12 python tools/release.py
+Run with: uv run --no-project --python 3.12 python -m tools.release
 """
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ import json
 import platform
 import shutil
 import subprocess
-import sys
 import tempfile
 import tomllib
 from collections.abc import Mapping, Sequence
@@ -20,11 +19,10 @@ from enum import Enum
 from pathlib import Path
 from typing import TypedDict
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "ci"))
+from ci import release_symbols
+from ci.typed_env import ChildEnv, EnvSnapshot, ReleaseEnvKey
 
-import release_symbols  # noqa: E402
-from typed_env import ChildEnv, EnvSnapshot, ReleaseEnvKey  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
 
 _MACHINE_ALIASES: Mapping[str, str] = {"amd64": "x86_64", "arm64": "aarch64"}
 _SYSTEM_SUFFIXES: Mapping[str, str] = {
@@ -137,9 +135,9 @@ def _field[T](mapping: Mapping[str, T], key: str) -> T | None:
     return mapping[key] if key in mapping else None
 
 
-def load_cargo_manifest(path: Path) -> CargoManifest:
-    """Parse release version, target matrix, and patch guard from `Cargo.toml`."""
-    raw = tomllib.loads(path.read_text(encoding="utf-8"))
+def parse_cargo_manifest(text: str, *, path: Path) -> CargoManifest:
+    """Parse release version, target matrix, and patch guard from `Cargo.toml` text."""
+    raw = tomllib.loads(text)
     package_table = _field(raw, "package")
     raw_version = _field(package_table, "version") if isinstance(package_table, Mapping) else None
     if not isinstance(raw_version, str):
@@ -159,6 +157,11 @@ def load_cargo_manifest(path: Path) -> CargoManifest:
         targets=tuple(raw_targets),
         has_patch=bool(_field(raw, "patch")),
     )
+
+
+def load_cargo_manifest(path: Path) -> CargoManifest:
+    """Load and parse release metadata from `Cargo.toml`."""
+    return parse_cargo_manifest(path.read_text(encoding="utf-8"), path=path)
 
 
 def format_sha256sums(artifacts: Sequence[ReleaseArtifact]) -> str:

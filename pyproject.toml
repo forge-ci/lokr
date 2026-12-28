@@ -5,7 +5,7 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I"]
 
-[tool.basedpyright]
+[tool.pyrighter]
 include = ["ci", "tools"]
 exclude = [
     ".git",
@@ -17,6 +17,6 @@ exclude = [
     "dist",
     "target",
 ]
-extraPaths = ["ci", "tools"]
+extraPaths = [".", "ci", "tools"]
 pythonVersion = "3.12"
 typeCheckingMode = "basic"
