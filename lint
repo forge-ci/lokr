@@ -1,4 +1,3 @@
 #!/usr/bin/env bash
 set -euo pipefail
-soldr lint
-python3 ci/py_lint.py
+exec python3 ci/lint.py "$@"
