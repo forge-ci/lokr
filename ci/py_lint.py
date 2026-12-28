@@ -12,8 +12,22 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+PYRIGHTER_WHEEL = (
+    "https://github.com/forge-ci/pyrighter/releases/download/v0.3.0/"
+    "pyrighter-0.3.0-py3-none-any.whl"
+)
 COMMANDS: tuple[tuple[str, ...], ...] = (
     ("soldr", "lint", "python", "--check"),
+    (
+        "uv",
+        "run",
+        "--no-project",
+        "--with",
+        PYRIGHTER_WHEEL,
+        "pyrighter",
+        "--threads",
+        "4",
+    ),
     ("soldr", "lint", "--check", "--only", "env-lint"),
 )
 

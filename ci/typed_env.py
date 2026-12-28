@@ -27,6 +27,11 @@ class ReleaseEnvKey(Enum):
     RUSTFLAGS = "RUSTFLAGS"
 
 
+def _env_key_wire(key: ReleaseEnvKey) -> str:  # pyrighter: edge
+    """Serialize a typed environment key to its OS environment variable name."""
+    return key.value
+
+
 class EnvSnapshot:
     """Immutable snapshot of process environment variables."""
 
@@ -40,7 +45,7 @@ class EnvSnapshot:
 
     def get(self, key: ReleaseEnvKey, default: str = "") -> str:
         """Return a typed key's value or `default` when unset."""
-        return self._values.get(key.value, default)
+        return self._values.get(_env_key_wire(key), default)
 
     def child(self) -> ChildEnv:
         """Start an allowlisted child environment inheriting this snapshot."""
@@ -54,16 +59,17 @@ class ChildEnv:
         self._values = dict(base)
 
     def set(self, key: ReleaseEnvKey, value: str) -> ChildEnv:
-        self._values[key.value] = value
+        self._values[_env_key_wire(key)] = value
         return self
 
     def remove(self, key: ReleaseEnvKey) -> ChildEnv:
-        self._values.pop(key.value, None)
+        self._values.pop(_env_key_wire(key), None)
         return self
 
     def append_flag(self, key: ReleaseEnvKey, flag: str) -> ChildEnv:
-        current = self._values.get(key.value, "")
-        self._values[key.value] = f"{current} {flag}".strip()
+        wire_key = _env_key_wire(key)
+        current = self._values.get(wire_key, "")
+        self._values[wire_key] = f"{current} {flag}".strip()
         return self
 
     def lead_with_fleet_rustflags(self) -> ChildEnv:
@@ -72,7 +78,7 @@ class ChildEnv:
         RUSTFLAGS replaces `.cargo/config.toml` rustflags instead of merging
         with them, so a child that sets it has to carry the fleet flags itself.
         """
-        rustflags_key = ReleaseEnvKey.RUSTFLAGS.value
+        rustflags_key = _env_key_wire(ReleaseEnvKey.RUSTFLAGS)
         current = self._values.get(rustflags_key, "")
         if current.split()[:2] != FLEET_RUSTFLAGS.split():
             self._values[rustflags_key] = f"{FLEET_RUSTFLAGS} {current}".strip()
