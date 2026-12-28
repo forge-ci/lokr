@@ -97,6 +97,17 @@ pub enum ChildKey {
 }
 
 impl ChildKey {
+    pub const ALL: &'static [Self] = &[
+        Self::LokrTestMode,
+        Self::LokrHome,
+        Self::LokrRequestPid,
+        Self::LokrPrivatePath,
+        Self::Display,
+        Self::WaylandDisplay,
+        Self::WaylandSocket,
+        Self::LibglAlwaysSoftware,
+    ];
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::LokrTestMode => "LOKR_TEST_MODE",
@@ -332,5 +343,50 @@ mod tests {
             env.set.get(&ChildKey::LokrTestMode),
             Some(&OsString::from("1"))
         );
+    }
+
+    #[test]
+    fn docs_env_json_covers_all_rust_env_and_child_keys() {
+        #[derive(serde::Deserialize)]
+        struct EnvDoc {
+            keys: Vec<EnvDocKey>,
+        }
+        #[derive(serde::Deserialize)]
+        struct EnvDocKey {
+            name: String,
+            owner: String,
+        }
+
+        let doc: EnvDoc =
+            serde_json::from_str(include_str!("../docs/env.json")).expect("valid docs/env.json");
+        let by_name: BTreeMap<&str, &str> = doc
+            .keys
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.owner.as_str()))
+            .collect();
+
+        for &key in EnvKey::ALL {
+            let owner = by_name
+                .get(key.name())
+                .unwrap_or_else(|| panic!("EnvKey::{} missing from docs/env.json", key.name()));
+            let expected_owner = match key.scope() {
+                KeyScope::Owned => "owned",
+                KeyScope::External => "foreign",
+            };
+            assert_eq!(
+                *owner,
+                expected_owner,
+                "owner mismatch in docs/env.json for {}",
+                key.name()
+            );
+        }
+
+        for &key in ChildKey::ALL {
+            assert!(
+                by_name.contains_key(key.name()),
+                "ChildKey::{} missing from docs/env.json",
+                key.name()
+            );
+        }
     }
 }

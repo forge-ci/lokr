@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from enum import StrEnum
+from enum import Enum
 
 # The two leading elements of `[build] rustflags` in .cargo/config.toml.
 FLEET_RUSTFLAGS = "--cfg tokio_unstable"
 
 
-class ReleaseEnvKey(StrEnum):
+class ReleaseEnvKey(Enum):
     """Closed enum of environment keys managed by lokr Python tooling."""
 
     DISPLAY = "DISPLAY"
@@ -40,7 +40,7 @@ class EnvSnapshot:
 
     def get(self, key: ReleaseEnvKey, default: str = "") -> str:
         """Return a typed key's value or `default` when unset."""
-        return self._values.get(str(key), default)
+        return self._values.get(key.value, default)
 
     def child(self) -> ChildEnv:
         """Start an allowlisted child environment inheriting this snapshot."""
@@ -54,16 +54,16 @@ class ChildEnv:
         self._values = dict(base)
 
     def set(self, key: ReleaseEnvKey, value: str) -> ChildEnv:
-        self._values[str(key)] = value
+        self._values[key.value] = value
         return self
 
     def remove(self, key: ReleaseEnvKey) -> ChildEnv:
-        self._values.pop(str(key), None)
+        self._values.pop(key.value, None)
         return self
 
     def append_flag(self, key: ReleaseEnvKey, flag: str) -> ChildEnv:
-        current = self._values.get(str(key), "")
-        self._values[str(key)] = f"{current} {flag}".strip()
+        current = self._values.get(key.value, "")
+        self._values[key.value] = f"{current} {flag}".strip()
         return self
 
     def lead_with_fleet_rustflags(self) -> ChildEnv:
@@ -72,9 +72,10 @@ class ChildEnv:
         RUSTFLAGS replaces `.cargo/config.toml` rustflags instead of merging
         with them, so a child that sets it has to carry the fleet flags itself.
         """
-        current = self._values.get(str(ReleaseEnvKey.RUSTFLAGS), "")
+        rustflags_key = ReleaseEnvKey.RUSTFLAGS.value
+        current = self._values.get(rustflags_key, "")
         if current.split()[:2] != FLEET_RUSTFLAGS.split():
-            self._values[str(ReleaseEnvKey.RUSTFLAGS)] = f"{FLEET_RUSTFLAGS} {current}".strip()
+            self._values[rustflags_key] = f"{FLEET_RUSTFLAGS} {current}".strip()
         return self
 
     def export(self) -> dict[str, str]:

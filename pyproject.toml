@@ -7,6 +7,16 @@ select = ["E", "F", "I"]
 
 [tool.basedpyright]
 include = ["ci", "tools"]
-extraPaths = ["ci"]
+exclude = [
+    ".git",
+    ".cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".venv",
+    "**/__pycache__",
+    "dist",
+    "target",
+]
+extraPaths = ["ci", "tools"]
 pythonVersion = "3.12"
 typeCheckingMode = "basic"

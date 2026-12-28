@@ -13,6 +13,8 @@ authors = ["Zach Vorhies"]
 kernal-api = { version = "=0.1.50", default-features = false, features = ["json"] }
 
 regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 zeroize = "1"
 rpassword = "7"
 tempfile = "3"
