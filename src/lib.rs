@@ -5,6 +5,7 @@ mod daemon;
 pub mod dialog;
 pub mod env;
 mod mcp;
+pub mod normalized_path;
 pub mod protocol;
 pub mod request;
 pub mod request_ui;
@@ -16,6 +17,7 @@ pub mod vault;
 
 pub use daemon::{catalog_path, ensure_daemon, load_catalog, run_daemon};
 pub use mcp::{handle_message, serve_stdio, ServerOptions};
+pub use normalized_path::NormalizedPath;
 pub use scan::{is_secret_name, parse_env_names, scan, scan_with_snapshot};
 
 use kernal_api::json::{encode, Layout, Value};

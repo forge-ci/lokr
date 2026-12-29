@@ -62,15 +62,15 @@ fn main() {
             Ok(())
         }
         "mcp" => {
-            let exe: OsString = std::env::current_exe()
+            let exe: OsString = lokr::NormalizedPath::current_exe()
                 .map(Into::into)
                 .unwrap_or_else(|_| "lokr".into());
             lokr::serve_stdio(&lokr::ServerOptions {
                 daemon_command: vec![exe, "daemon".into()],
                 ask_command: vec![
-                    std::env::current_exe()
-                        .unwrap_or_else(|_| "lokr".into())
-                        .into_os_string(),
+                    lokr::NormalizedPath::current_exe()
+                        .map(Into::into)
+                        .unwrap_or_else(|_| "lokr".into()),
                     "request".into(),
                 ],
             })

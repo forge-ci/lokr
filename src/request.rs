@@ -1,7 +1,8 @@
 //! Credential collection and delivery. No public operation returns a credential.
+use crate::NormalizedPath;
 use regex::Regex;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use zeroize::Zeroizing;
 
@@ -10,7 +11,7 @@ use zeroize::Zeroizing;
 pub fn interaction_disabled() -> bool {
     cfg!(test)
         || crate::env::Snapshot::capture().test_mode()
-        || std::env::current_exe()
+        || NormalizedPath::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|p| p.ends_with("deps")))
             .unwrap_or(false)
@@ -33,7 +34,7 @@ pub const FORMAT_ERROR: &str = "Format error: the value must fully match the exp
 
 #[derive(Clone)]
 pub enum Sink {
-    File(PathBuf),
+    File(NormalizedPath),
     Keyring(String, String),
     Command(Vec<String>),
 }
@@ -486,7 +487,7 @@ impl Sink {
         match self {
             Self::File(p) => format!(
                 "file:{}",
-                std::path::absolute(p)
+                NormalizedPath::absolute(p)
                     .unwrap_or_else(|_| p.clone())
                     .display()
             ),
@@ -499,10 +500,10 @@ impl Sink {
     }
 }
 
-fn records_dir() -> Result<PathBuf, RequestError> {
+fn records_dir() -> Result<NormalizedPath, RequestError> {
     Ok(crate::catalog_path()
         .map_err(|_| RequestError)?
-        .parent()
+        .parent_normalized()
         .ok_or(RequestError)?
         .join("requests"))
 }
@@ -535,7 +536,7 @@ fn recorded_in(dir: &Path) -> Vec<crate::Entry> {
     files
         .flatten()
         .filter_map(|f| {
-            let bytes = std::fs::read(f.path()).ok()?;
+            let bytes = std::fs::read(NormalizedPath::from_dir_entry(&f)).ok()?;
             let kernal_api::json::Value::Object(mut data) = kernal_api::json::parse(&bytes).ok()?
             else {
                 return None;
@@ -585,8 +586,9 @@ mod tests {
     #[test]
     fn fake_retry_stores_and_catalog_contains_metadata_only() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("credential");
-        let records_root = dir.path().join("requests");
+        let root = NormalizedPath::new(dir.path());
+        let path = root.join("credential");
+        let records_root = root.join("requests");
         let request = Request {
             title: "GitHub OAuth Client ID".into(),
             message: "Needed for GitHub OAuth; find it in developer settings".into(),
