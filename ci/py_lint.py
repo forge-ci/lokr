@@ -6,6 +6,7 @@ Delegates exclusively to `soldr lint` (built-in Python step + declared env-lint 
 
 from __future__ import annotations
 
+import shlex
 import shutil
 import subprocess
 import sys
@@ -13,8 +14,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PYRIGHTER_WHEEL = (
-    "https://github.com/forge-ci/pyrighter/releases/download/v0.3.0/"
-    "pyrighter-0.3.0-py3-none-any.whl"
+    "https://github.com/forge-ci/pyrighter/releases/download/v0.4.0/"
+    "pyrighter-0.4.0-py3-none-any.whl"
 )
 COMMANDS: tuple[tuple[str, ...], ...] = (
     ("soldr", "lint", "python", "--check"),
@@ -37,7 +38,7 @@ def main() -> int:
         print("soldr not on PATH; cannot run py-static lint", file=sys.stderr)
         return 1
     for command in COMMANDS:
-        print(f"py-static: {' '.join(command)}", flush=True)
+        print(f"py-static: {shlex.join(command)}", flush=True)
         rc = subprocess.run(command, cwd=ROOT, check=False).returncode
         if rc != 0:
             return rc

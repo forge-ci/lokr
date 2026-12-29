@@ -2,17 +2,13 @@
 
 from __future__ import annotations
 
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tools"))
-sys.path.insert(0, str(ROOT / "ci"))
+from tools import release
 
-import release  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class ReleaseTypingTest(unittest.TestCase):

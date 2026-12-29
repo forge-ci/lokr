@@ -192,6 +192,8 @@ def run(
             stdin=stdin,
             capture_output=capture_output,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
     return subprocess.run(
@@ -202,6 +204,8 @@ def run(
         stdin=stdin,
         capture_output=capture_output,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
     )
 

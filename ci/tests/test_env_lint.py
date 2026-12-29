@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 import unittest
 from enum import Enum
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "ci"))
+from ci import env_lint
+from ci.typed_env import EnvSnapshot, ReleaseEnvKey
 
-import env_lint  # noqa: E402
-from typed_env import EnvSnapshot, ReleaseEnvKey  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class TypedEnvGateTest(unittest.TestCase):
