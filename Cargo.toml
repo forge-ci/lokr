@@ -68,23 +68,11 @@ targets = [
 # Unified Rust + Python + typed-env lint via `soldr lint` (forge-ci/ci.yml#775).
 [workspace.metadata.soldr.lint]
 steps = ["fmt", "clippy", "python"]
-extra = [
-    [
-        "uv",
-        "run",
-        "--no-project",
-        "--with",
-        "https://github.com/forge-ci/pyrighter/releases/download/v0.4.0/pyrighter-0.4.0-py3-none-any.whl",
-        "pyrighter",
-        "--threads",
-        "4",
-    ],
-]
 
 [workspace.metadata.soldr.lint.python]
 paths = ["ci", "tools"]
 ruff = { check = true, black = true, isort = true, version = "0.15.18" }
-basedpyright = { mode = "off" }
+pyrighter = true
 
 [[workspace.metadata.soldr.lint.check]]
 name = "env-lint"
