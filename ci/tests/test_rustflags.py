@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import sys
 import tomllib
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "ci"))
+from ci.typed_env import FLEET_RUSTFLAGS, EnvSnapshot, ReleaseEnvKey
 
-from typed_env import FLEET_RUSTFLAGS, EnvSnapshot, ReleaseEnvKey  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
 
 CRT_STATIC = "-C target-feature=+crt-static"
 

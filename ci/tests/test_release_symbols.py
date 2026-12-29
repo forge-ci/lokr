@@ -9,9 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-import release_symbols as rs  # noqa: E402
+from ci import release_symbols as rs
 
 
 class Recorder:
@@ -120,6 +118,8 @@ class PackTest(unittest.TestCase):
                 check=True,
                 stdout=subprocess.PIPE,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
             ).stdout.split()
             self.assertIn("lokr.dSYM/Contents/Info.plist", listing)
 
@@ -141,14 +141,24 @@ class RealLinuxSplitTest(unittest.TestCase):
             subprocess.run(["cc", "-g", "-o", str(binary), str(source)], check=True)
             debug = rs.split_linux(binary)
             sections = subprocess.run(
-                ["objdump", "-h", str(binary)], check=True, stdout=subprocess.PIPE, text=True
+                ["objdump", "-h", str(binary)],
+                check=True,
+                stdout=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
             ).stdout
             self.assertIn(".gnu_debuglink", sections)
             self.assertNotIn(".debug_info", sections)
             self.assertIn(
                 ".debug_info",
                 subprocess.run(
-                    ["objdump", "-h", str(debug)], check=True, stdout=subprocess.PIPE, text=True
+                    ["objdump", "-h", str(debug)],
+                    check=True,
+                    stdout=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
                 ).stdout,
             )
 
