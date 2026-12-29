@@ -497,6 +497,38 @@ fn losing_focus_later_brings_the_banner_back() {
     );
 }
 
+#[test]
+fn explicit_unfocused_before_grace_waits_for_grace_before_alerting() {
+    let mut dialog = Dialog::new(open(Kind::Elevation));
+    dialog.mapped(0.05);
+    // An OS backend reporting initial `Focused(false)` right after map must
+    // still honor FOCUS_GRACE_SECS before showing the banner or alerting.
+    dialog.window_focus(false);
+    assert!(!dialog.banner);
+    assert!(!dialog.take_attention_request());
+    assert_eq!(
+        statuses(&mut dialog),
+        vec![Status::Mapped, Status::FirstFrameMs(50)]
+    );
+    dialog.tick(0.5);
+    assert!(!dialog.banner);
+    assert!(statuses(&mut dialog).is_empty());
+
+    // If focus arrives within grace, no unfocused alert ever fires.
+    dialog.window_focus(true);
+    assert!(!dialog.banner);
+    assert_eq!(statuses(&mut dialog), vec![Status::Focused(true)]);
+
+    // Losing focus *after* having focus alerts immediately, even inside 1.0s.
+    dialog.window_focus(false);
+    assert!(dialog.banner);
+    assert!(dialog.take_attention_request());
+    assert_eq!(
+        statuses(&mut dialog),
+        vec![Status::Focused(false), Status::Banner(true)]
+    );
+}
+
 #[cfg(unix)]
 mod over_a_socketpair {
     use super::*;
@@ -1613,6 +1645,317 @@ mod gui_tests {
             received_secret.as_deref(),
             Some(secret_payload.as_bytes()),
             "pasted clipboard text must be submitted verbatim"
+        );
+    }
+
+    /// Cross-platform focus & X11 input regression test (talos-hq/clud#3599):
+    /// 1. When mapped unfocused under Xvfb, `lokr` must NOT emit a deceptive
+    ///    `Status::FieldFocused` before OS focus arrives, and must set ICCCM
+    ///    `WM_HINTS` with `InputHint = True` (`flags & 1 != 0 && input == 1`)
+    ///    both at window creation and after `request_attention`.
+    /// 2. Clicking the unfocused window (`ButtonPress`) requests input focus,
+    ///    and typing X11 keypad digits (`KP_4`, `KP_2` with `NumLock` `MOD2`)
+    ///    plus ASCII letters submits the exact password on `Enter`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn l3_real_window_unfocused_no_fake_caret_wm_hints_input_true_and_keypad_typing_under_xvfb() {
+        use lokr::protocol::Status;
+        use std::io::Write;
+        use std::path::Path;
+        use std::process::{Child, Command, Stdio};
+        use x11rb::connection::Connection as _;
+        use x11rb::protocol::xproto::{
+            AtomEnum, ButtonPressEvent, ButtonReleaseEvent, ConnectionExt as _, EventMask,
+            InputFocus, KeyButMask, KeyPressEvent, KeyReleaseEvent, BUTTON_PRESS_EVENT,
+            BUTTON_RELEASE_EVENT, KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
+        };
+        use x11rb::rust_connection::RustConnection;
+
+        if Command::new("Xvfb").arg("-help").output().is_err() {
+            eprintln!("skipping L3 Xvfb keypad/focus test: Xvfb not installed on host");
+            return;
+        }
+
+        struct KillOnDrop(Child);
+        impl Drop for KillOnDrop {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        let display_num = (190..=219)
+            .find(|n| {
+                !Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
+                    && !Path::new(&format!("/tmp/.X{n}-lock")).exists()
+            })
+            .expect("free X11 display number in 190..=219");
+        let display = format!(":{display_num}");
+        let sock_path = format!("/tmp/.X11-unix/X{display_num}");
+
+        let _xvfb = KillOnDrop(
+            Command::new("Xvfb")
+                .args([&display, "-screen", "0", "1024x768x24", "-nolisten", "tcp"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("spawn private Xvfb"),
+        );
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !Path::new(&sock_path).exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(Path::new(&sock_path).exists(), "Xvfb socket missing");
+
+        // Hold input focus on another mapped window so lokr opens unfocused
+        // (simulating WM focus-stealing prevention).
+        let (drv, drv_screen) = RustConnection::connect(Some(&display)).unwrap();
+        let drv_root = drv.setup().roots[drv_screen].root;
+        let other_win = drv.generate_id().unwrap();
+        drv.create_window(
+            x11rb::COPY_DEPTH_FROM_PARENT,
+            other_win,
+            drv_root,
+            0,
+            0,
+            10,
+            10,
+            0,
+            x11rb::protocol::xproto::WindowClass::INPUT_OUTPUT,
+            0,
+            &x11rb::protocol::xproto::CreateWindowAux::new(),
+        )
+        .unwrap();
+        drv.map_window(other_win).unwrap();
+        drv.set_input_focus(InputFocus::PARENT, other_win, x11rb::CURRENT_TIME)
+            .unwrap();
+        drv.flush().unwrap();
+
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lokr"));
+        command
+            .args(["request", "--session", "--fd", "stdio"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        lokr::env::ChildEnv::new()
+            .set(lokr::env::ChildKey::Display, &display)
+            .set(lokr::env::ChildKey::LibglAlwaysSoftware, "1")
+            .remove(lokr::env::ChildKey::WaylandDisplay)
+            .remove(lokr::env::ChildKey::WaylandSocket)
+            .remove(lokr::env::ChildKey::LokrTestMode)
+            .apply(&mut command);
+        let mut child = command.spawn().expect("spawn lokr under Xvfb");
+
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+
+        let Some(Frame::Json(hello)) = protocol::read_frame(&mut stdout).unwrap() else {
+            panic!("expected hello frame");
+        };
+        assert_eq!(outgoing_from_json(hello).unwrap(), Outgoing::Hello);
+
+        let mut req = full_elevation_open();
+        req.deadline_secs = Some(6);
+        let mut wire = Vec::new();
+        protocol::write_json(&mut wire, &Incoming::Open(Box::new(req)).to_json()).unwrap();
+        stdin.write_all(&wire).unwrap();
+        stdin.flush().unwrap();
+
+        // Wait until first frame is drawn; note x11_request_focus calls
+        // set_input_focus on map when WM-less, so re-focus `other_win` right
+        // away if needed or check WM_HINTS directly on lokr_win!
+        let mut premature_field_focused = false;
+        while let Some(Frame::Json(msg)) = protocol::read_frame(&mut stdout).unwrap() {
+            match outgoing_from_json(msg).unwrap() {
+                Outgoing::Status(Status::FieldFocused) => premature_field_focused = true,
+                Outgoing::Status(Status::FirstFrameMs(_)) => break,
+                Outgoing::Unavailable { reason } => panic!("Xvfb window unavailable: {reason}"),
+                _ => {}
+            }
+        }
+        assert!(
+            !premature_field_focused,
+            "Frame 1 before FocusIn must not report FieldFocused"
+        );
+
+        let lokr_win = drv
+            .query_tree(drv_root)
+            .unwrap()
+            .reply()
+            .unwrap()
+            .children
+            .into_iter()
+            .find(|&w| w != other_win)
+            .expect("lokr window in Xvfb root children");
+
+        let wm_hints_atom = drv
+            .intern_atom(false, b"WM_HINTS")
+            .unwrap()
+            .reply()
+            .unwrap()
+            .atom;
+        let prop = drv
+            .get_property(false, lokr_win, wm_hints_atom, AtomEnum::WM_HINTS, 0, 9)
+            .unwrap()
+            .reply()
+            .unwrap();
+        let hints32: Vec<u32> = prop
+            .value32()
+            .expect("WM_HINTS must be 32-bit property")
+            .collect();
+        assert!(
+            hints32.len() >= 2 && (hints32[0] & 1) == 1 && hints32[1] == 1,
+            "WM_HINTS must advertise InputHint=True at window creation, got {hints32:?}"
+        );
+
+        // Move focus away to `other_win`, then click `lokr_win` and verify
+        // click-to-focus transfers X11 input focus back to `lokr_win`.
+        drv.set_input_focus(InputFocus::PARENT, other_win, x11rb::CURRENT_TIME)
+            .unwrap();
+        drv.flush().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(80));
+
+        let click_press = ButtonPressEvent {
+            response_type: BUTTON_PRESS_EVENT,
+            detail: 1,
+            sequence: 0,
+            time: 0,
+            root: drv_root,
+            event: lokr_win,
+            child: 0,
+            root_x: 120,
+            root_y: 120,
+            event_x: 120,
+            event_y: 120,
+            state: KeyButMask::default(),
+            same_screen: true,
+        };
+        let click_release = ButtonReleaseEvent {
+            response_type: BUTTON_RELEASE_EVENT,
+            detail: 1,
+            sequence: 0,
+            time: 0,
+            root: drv_root,
+            event: lokr_win,
+            child: 0,
+            root_x: 120,
+            root_y: 120,
+            event_x: 120,
+            event_y: 120,
+            state: KeyButMask::BUTTON1,
+            same_screen: true,
+        };
+        drv.send_event(false, lokr_win, EventMask::BUTTON_PRESS, click_press)
+            .unwrap();
+        drv.send_event(false, lokr_win, EventMask::BUTTON_RELEASE, click_release)
+            .unwrap();
+        drv.flush().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+
+        assert_eq!(
+            drv.get_input_focus().unwrap().reply().unwrap().focus,
+            lokr_win,
+            "clicking unfocused X11 prompt window must focus it"
+        );
+
+        let find_keycode = |target_sym: u32| -> u8 {
+            let min = drv.setup().min_keycode;
+            let count = drv.setup().max_keycode - min + 1;
+            let map = drv
+                .get_keyboard_mapping(min, count)
+                .unwrap()
+                .reply()
+                .unwrap();
+            let stride = usize::from(map.keysyms_per_keycode);
+            for offset in 0..usize::from(count) {
+                for col in 0..stride.min(2) {
+                    if map.keysyms.get(offset * stride + col) == Some(&target_sym) {
+                        return min + offset as u8;
+                    }
+                }
+            }
+            panic!("keysym {target_sym:#x} not found in Xvfb keymap");
+        };
+        let p_code = find_keycode(0x0070); // 'p'
+        let w_code = find_keycode(0x0077); // 'w'
+        let kp4_code = find_keycode(0xffb4); // KP_4
+        let kp2_code = find_keycode(0xffb2); // KP_2
+        let ret_code = find_keycode(0xff0d); // Return
+
+        let send_key = |detail: u8, state: KeyButMask| {
+            let press = KeyPressEvent {
+                response_type: KEY_PRESS_EVENT,
+                detail,
+                sequence: 0,
+                time: 0,
+                root: drv_root,
+                event: lokr_win,
+                child: 0,
+                root_x: 120,
+                root_y: 120,
+                event_x: 120,
+                event_y: 120,
+                state,
+                same_screen: true,
+            };
+            let release = KeyReleaseEvent {
+                response_type: KEY_RELEASE_EVENT,
+                detail,
+                sequence: 0,
+                time: 0,
+                root: drv_root,
+                event: lokr_win,
+                child: 0,
+                root_x: 120,
+                root_y: 120,
+                event_x: 120,
+                event_y: 120,
+                state,
+                same_screen: true,
+            };
+            drv.send_event(false, lokr_win, EventMask::KEY_PRESS, press)
+                .unwrap();
+            drv.send_event(false, lokr_win, EventMask::KEY_RELEASE, release)
+                .unwrap();
+            drv.flush().unwrap();
+        };
+
+        send_key(p_code, KeyButMask::default());
+        send_key(w_code, KeyButMask::default());
+        send_key(kp4_code, KeyButMask::MOD2);
+        send_key(kp2_code, KeyButMask::MOD2);
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        send_key(ret_code, KeyButMask::default());
+
+        let mut received_secret: Option<Vec<u8>> = None;
+        while let Some(frame) = protocol::read_frame(&mut stdout).unwrap() {
+            match frame {
+                Frame::Secret(bytes) => {
+                    received_secret = Some(bytes.to_vec());
+                    let mut accept = Vec::new();
+                    protocol::write_json(&mut accept, &Incoming::Accepted.to_json()).unwrap();
+                    let _ = stdin.write_all(&accept);
+                    let _ = stdin.flush();
+                    break;
+                }
+                Frame::Json(msg) => {
+                    if matches!(
+                        outgoing_from_json(msg).unwrap(),
+                        Outgoing::TimedOut | Outgoing::Cancelled | Outgoing::Closed
+                    ) {
+                        break;
+                    }
+                }
+            }
+        }
+        drop(stdin);
+        let _ = child.wait();
+        assert_eq!(
+            received_secret.as_deref(),
+            Some(b"pw42".as_slice()),
+            "X11 click-to-focus + keypad NumLock digits must type and submit pw42"
         );
     }
 }

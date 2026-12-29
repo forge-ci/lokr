@@ -622,7 +622,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -870,8 +870,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "kernal-api"
 version = "0.1.50"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fdcb31462e1b5ae8d441dfaeb09c0d0813f4c53df1f8a4e3d48f7474a8fafbb1"
+source = "git+https://github.com/forge-ci/kernal-api.git?rev=0cf798d1a2682b100bffc590b7db0329686e8bfc#0cf798d1a2682b100bffc590b7db0329686e8bfc"
 dependencies = [
  "blake3",
  "egui",
@@ -970,7 +969,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lokr"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "kernal-api",
  "keyring",
@@ -1539,7 +1538,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1817,7 +1816,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
