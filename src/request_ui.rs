@@ -8,6 +8,8 @@ use kernal_api::gfx::{
 use std::io::Write;
 #[cfg(feature = "gui")]
 use std::sync::{Arc, Mutex};
+#[cfg(feature = "gui")]
+use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
 
 type Answer = Result<Option<Zeroizing<String>>, RequestError>;
@@ -47,7 +49,11 @@ impl Prompt for SystemPrompt {
                         validation,
                         value: Zeroizing::new(String::with_capacity(65536)),
                         error: false,
-                        first_frame: true,
+                        start: Instant::now(),
+                        frames: 0,
+                        focus_retried: false,
+                        window_focused: None,
+                        banner: false,
                         output: output.clone(),
                     },
                 )
@@ -88,7 +94,7 @@ pub fn x11_retry_possible(
 
 /// Fixed window size in logical px: 460 wide, tall enough for the content.
 pub fn window_size(request: &Request) -> (f32, f32) {
-    let mut height = 270.0;
+    let mut height = 294.0;
     if request.hint.is_some() {
         height += 24.0;
     }
@@ -148,27 +154,43 @@ struct Window {
     validation: Validation,
     value: Zeroizing<String>,
     error: bool,
-    first_frame: bool,
+    start: Instant,
+    frames: u64,
+    focus_retried: bool,
+    window_focused: Option<bool>,
+    banner: bool,
     output: Arc<Mutex<Answer>>,
 }
 #[cfg(feature = "gui")]
 impl App for Window {
     fn frame(&mut self, frame: &mut Frame<'_>) {
-        if self.first_frame {
-            self.first_frame = false;
+        let now = self.start.elapsed().as_secs_f64();
+        self.frames += 1;
+        if self.frames == 1 {
+            frame.request_focus();
+        } else if !self.focus_retried && now >= 0.3 && self.window_focused != Some(true) {
+            self.focus_retried = true;
             frame.request_focus();
         }
-        // Escape cancels from anywhere; read it before the field draws.
-        let escape = frame.events().iter().any(|event| {
-            matches!(
-                event,
+        // Escape cancels from anywhere; read it and focus changes before the field draws.
+        let mut escape = false;
+        for event in frame.events() {
+            match event {
+                Event::Focused(focused) => self.window_focused = Some(*focused),
                 Event::Key {
                     key: Key::Escape,
                     pressed: true,
                     ..
-                }
-            )
-        });
+                } => escape = true,
+                _ => {}
+            }
+        }
+        let show_banner =
+            self.window_focused != Some(true) && now >= crate::dialog::FOCUS_GRACE_SECS;
+        if show_banner && !self.banner {
+            frame.request_attention();
+        }
+        self.banner = show_banner;
         if escape {
             self.value.zeroize();
             frame.close();
@@ -200,6 +222,15 @@ impl App for Window {
                 &format!("Must fully match: {}", elide(pattern, 80)),
                 secondary,
             );
+        }
+        if self.banner {
+            frame.space(2.0);
+            let banner_text = if self.request.elevation {
+                "Click this window to type your password"
+            } else {
+                "Click this window to type"
+            };
+            frame.status(banner_text, TextRole::Warning);
         }
         frame.space(4.0);
         let field_label = if self.request.elevation {
@@ -236,6 +267,9 @@ impl App for Window {
         }
         frame.space(2.0);
         frame.styled_label(self.request.warning(), secondary);
+        if self.window_focused != Some(true) && !self.banner {
+            frame.request_repaint_after(Duration::from_millis(100));
+        }
     }
 }
 

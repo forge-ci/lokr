@@ -223,17 +223,21 @@ impl Dialog {
     }
 
     fn update_focus(&mut self) {
+        let had_focus = self.reported_focus == Some(true);
         let focused = match self.window_focused {
-            Some(focused) => focused,
-            // Unknown until the grace period ends: the OS may still activate us.
-            None if !self.mapped || self.since_mapped() < FOCUS_GRACE_SECS => return,
-            None => false,
+            Some(true) => true,
+            Some(false) if had_focus => false,
+            // Wait out the grace period before declaring an initially unfocused
+            // window inactive: the OS may still activate us shortly after map.
+            Some(false) | None if !self.mapped || self.since_mapped() < FOCUS_GRACE_SECS => return,
+            Some(false) | None => false,
         };
         if self.reported_focus != Some(focused) {
             self.reported_focus = Some(focused);
             self.out.push(Outgoing::Status(Status::Focused(focused)));
         }
-        let banner = !focused && self.mapped && self.since_mapped() >= FOCUS_GRACE_SECS;
+        let banner =
+            !focused && self.mapped && (had_focus || self.since_mapped() >= FOCUS_GRACE_SECS);
         if banner != self.banner {
             self.banner = banner;
             self.out.push(Outgoing::Status(Status::Banner(banner)));
