@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+"""Optionally attest local lint, push with a lease and open or reuse the PR."""
+
+import os
+import sys
+
+PROOFT = "git+https://github.com/forge-ci/prooft@decd7437f726f191b67b4f9b87deab2c661a2e72"
+os.execvp("uvx", ["uvx", "--from", PROOFT, "prooft", "--push", *sys.argv[1:]])
