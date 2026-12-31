@@ -1,4 +1,4 @@
-use lokr::request::{Request, RequestError, Sink, Validation};
+use lokr::request::{PromptError, Request, Sink, Validation};
 
 #[test]
 fn context_and_exactly_one_sink_are_required() {
@@ -134,7 +134,7 @@ impl lokr::request::Prompt for FakePrompt {
         &mut self,
         _: &Request,
         validation: &mut Validation,
-    ) -> Result<Option<zeroize::Zeroizing<String>>, RequestError> {
+    ) -> Result<Option<zeroize::Zeroizing<String>>, PromptError> {
         for input in &self.inputs {
             self.attempts += 1;
             let Some(input) = input else {
@@ -144,10 +144,10 @@ impl lokr::request::Prompt for FakePrompt {
                 return Ok(Some(zeroize::Zeroizing::new((*input).into())));
             }
             if validation.exhausted() {
-                return Err(RequestError);
+                return Err(PromptError::Exhausted);
             }
         }
-        Err(RequestError)
+        Err(PromptError::Exhausted)
     }
 }
 
@@ -224,6 +224,8 @@ fn statuses_have_the_documented_exit_codes() {
         (Status::Stored, "stored", 0),
         (Status::Cancelled, "cancelled", 3),
         (Status::Failed, "failed", 1),
+        // Its own code: the caller must not blame the sink for a missing prompt.
+        (Status::Unavailable, "failed", 5),
     ] {
         assert_eq!(status.as_str(), text);
         assert_eq!(status.code(), code);
@@ -685,4 +687,65 @@ fn l3_request_ui_pastes_clipboard_on_ctrl_v_under_xvfb() {
         secret_payload,
         "pasted clipboard text must be written to --to-file verbatim"
     );
+}
+
+#[test]
+fn a_prompt_that_cannot_open_is_told_apart_from_a_failed_sink() {
+    use lokr::request::{execute, Status};
+    struct NoPrompt;
+    impl lokr::request::Prompt for NoPrompt {
+        fn collect(
+            &mut self,
+            _: &Request,
+            _: &mut Validation,
+        ) -> Result<Option<zeroize::Zeroizing<String>>, PromptError> {
+            Err(PromptError::Unavailable)
+        }
+    }
+    struct Answers;
+    impl lokr::request::Prompt for Answers {
+        fn collect(
+            &mut self,
+            _: &Request,
+            _: &mut Validation,
+        ) -> Result<Option<zeroize::Zeroizing<String>>, PromptError> {
+            Ok(Some(zeroize::Zeroizing::new("test-only-value".into())))
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let request = |sink: &std::path::Path| {
+        Request::parse(vec![
+            "--title".into(),
+            "GitHub OAuth Client ID".into(),
+            "--message".into(),
+            "Needed for GitHub OAuth; find it in developer settings".into(),
+            "--to-file".into(),
+            sink.to_str().unwrap().into(),
+        ])
+        .unwrap()
+    };
+    let target = dir.path().join("credential");
+    assert_eq!(
+        execute(&request(&target), &mut NoPrompt),
+        Status::Unavailable
+    );
+    assert!(!target.exists());
+    let missing_parent = dir.path().join("missing").join("credential");
+    assert_eq!(
+        execute(&request(&missing_parent), &mut Answers),
+        Status::Failed
+    );
+
+    // The executable reports the same through its exit code.
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_lokr"));
+    command.args(["request", "--title", "GitHub OAuth Client ID"]);
+    command.args(["--message", "Needed for GitHub OAuth developer settings"]);
+    command.args(["--to-file", target.to_str().unwrap()]);
+    lokr::env::ChildEnv::new()
+        .set(lokr::env::ChildKey::LokrTestMode, "1")
+        .apply(&mut command);
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(5));
+    assert_eq!(output.stdout.trim_ascii(), b"failed");
+    assert!(!target.exists());
 }

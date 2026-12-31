@@ -78,8 +78,7 @@ pub fn run_window(
         opened = open(&shared);
     }
     if let Err(error) = &opened {
-        // Backend diagnostics only; nothing typed reaches this text.
-        eprintln!("lokr: the window did not open: {error}");
+        crate::request_ui::report_window_error(error);
     }
     let taken = shared.lock().ok().and_then(|mut s| s.take());
     let Some((mut dialog, rx)) = taken else {
