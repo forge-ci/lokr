@@ -1,8 +1,7 @@
-use crate::{catalog_json, object, scan, to_json, Entry};
+use crate::{catalog_json, object, scan, to_json, Entry, NormalizedPath};
 use kernal_api::json::{parse, Value};
 use std::ffi::OsString;
 use std::io::Write;
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -10,7 +9,7 @@ const SCAN_INTERVAL: Duration = Duration::from_secs(60);
 /// The daemon exits when no MCP server has touched the heartbeat for this long.
 const IDLE_EXIT: Duration = Duration::from_secs(600);
 
-fn state_dir() -> std::io::Result<PathBuf> {
+fn state_dir() -> std::io::Result<NormalizedPath> {
     let home = crate::env::Snapshot::capture()
         .lokr_home()
         .ok_or_else(|| std::io::Error::other("no home directory"))?;
@@ -24,11 +23,11 @@ fn state_dir() -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-pub fn catalog_path() -> std::io::Result<PathBuf> {
+pub fn catalog_path() -> std::io::Result<NormalizedPath> {
     Ok(state_dir()?.join("catalog.json"))
 }
 
-fn write_private(path: &PathBuf, bytes: &[u8]) -> std::io::Result<()> {
+fn write_private(path: &NormalizedPath, bytes: &[u8]) -> std::io::Result<()> {
     let temp = path.with_extension(format!("tmp{}", std::process::id()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -71,7 +70,7 @@ fn pid_alive(pid: &str) -> bool {
     !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) && {
         #[cfg(target_os = "linux")]
         {
-            PathBuf::from("/proc").join(pid).exists()
+            NormalizedPath::new("/proc").join(pid).exists()
         }
         #[cfg(not(target_os = "linux"))]
         {

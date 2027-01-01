@@ -1,6 +1,6 @@
-use crate::Entry;
+use crate::{Entry, NormalizedPath};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -131,8 +131,9 @@ fn scan_processes(add: &mut impl FnMut(String, &'static str, String)) {
         if pid == me {
             continue;
         }
+        let proc_dir = NormalizedPath::from_dir_entry(&entry);
         // Readable only for processes of this same user.
-        let Ok(environ) = std::fs::read(entry.path().join("environ")) else {
+        let Ok(environ) = std::fs::read(proc_dir.join("environ")) else {
             continue;
         };
         let names: Vec<String> = environ
@@ -146,7 +147,7 @@ fn scan_processes(add: &mut impl FnMut(String, &'static str, String)) {
         if names.is_empty() {
             continue;
         }
-        let program = std::fs::read_to_string(entry.path().join("comm")).unwrap_or_default();
+        let program = std::fs::read_to_string(proc_dir.join("comm")).unwrap_or_default();
         let program = program.trim();
         for name in names {
             add(name, "process", format!("program {program}"));
@@ -158,7 +159,7 @@ fn scan_processes(add: &mut impl FnMut(String, &'static str, String)) {
 fn scan_processes(_add: &mut impl FnMut(String, &'static str, String)) {}
 
 /// `~/.env`, `~/.<tool>/.env` and `~/.config/<tool>/{.env,*.env}`.
-fn dotenv_files(home: &Path) -> Vec<PathBuf> {
+fn dotenv_files(home: &NormalizedPath) -> Vec<NormalizedPath> {
     let mut files = vec![home.join(".env")];
     for entry in children(home) {
         if entry
@@ -181,9 +182,14 @@ fn dotenv_files(home: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn children(dir: &Path) -> Vec<PathBuf> {
+fn children(dir: &Path) -> Vec<NormalizedPath> {
     std::fs::read_dir(dir)
-        .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| NormalizedPath::from_dir_entry(&entry))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -194,7 +200,7 @@ fn keyring_has(snapshot: &crate::env::Snapshot, service: &str, user: &str) -> bo
     if crate::request::interaction_disabled() || !snapshot.scan_keyring() {
         return false;
     }
-    let mut candidates = vec![PathBuf::from("keyring")];
+    let mut candidates = vec![NormalizedPath::new("keyring")];
     if let Some(home) = snapshot.user_home() {
         candidates.push(home.join(".venv/bin/keyring"));
     }

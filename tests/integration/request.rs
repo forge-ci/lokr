@@ -47,7 +47,7 @@ fn full_match_and_three_attempt_limit() {
 #[test]
 fn file_sink_is_private_and_replaces_atomically() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("credential");
+    let path = lokr::NormalizedPath::new(dir.path()).join("credential");
     std::fs::write(&path, "old").unwrap();
     Sink::File(path.clone()).deliver("test-only-value").unwrap();
     assert!(std::fs::read(&path).unwrap() == b"test-only-value");
@@ -155,7 +155,7 @@ impl lokr::request::Prompt for FakePrompt {
 fn fake_ui_cancellation_and_exhaustion_never_touch_sink() {
     use lokr::request::{execute, Status};
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("never-written");
+    let path = lokr::NormalizedPath::new(dir.path()).join("never-written");
     let request = Request::parse(vec![
         "--title".into(),
         "GitHub OAuth Client ID".into(),
@@ -259,8 +259,9 @@ fn missing_message_or_generic_message_is_rejected_before_ui() {
 #[test]
 fn file_sink_replaces_a_symlink_without_writing_its_target() {
     let dir = tempfile::tempdir().unwrap();
-    let target = dir.path().join("target");
-    let link = dir.path().join("link");
+    let root = lokr::NormalizedPath::new(dir.path());
+    let target = root.join("target");
+    let link = root.join("link");
     std::fs::write(&target, b"original").unwrap();
     std::os::unix::fs::symlink(&target, &link).unwrap();
     Sink::File(link.clone()).deliver("test-only-value").unwrap();
@@ -528,7 +529,7 @@ fn l3_request_ui_pastes_clipboard_on_ctrl_v_under_xvfb() {
     });
 
     let dir = tempfile::tempdir().unwrap();
-    let dest = dir.path().join("pasted-secret");
+    let dest = lokr::NormalizedPath::new(dir.path()).join("pasted-secret");
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_lokr"));
     command

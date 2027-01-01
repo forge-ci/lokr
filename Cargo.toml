@@ -49,6 +49,10 @@ debug = false
 opt-level = 0
 codegen-units = 256
 
+[lints.clippy]
+disallowed_types = "deny"
+disallowed_methods = "deny"
+
 [workspace]
 
 [workspace.metadata.soldr]

@@ -4,9 +4,9 @@
 //! through this module using closed enums rather than raw strings. Tests inject
 //! a [`Snapshot`] instead of mutating process-global environment state.
 
+use crate::NormalizedPath;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
 use std::process::Command;
 
 /// Ownership classification of an environment key.
@@ -191,13 +191,13 @@ impl Snapshot {
     }
 
     /// Resolve the lokr state home override (`LOKR_HOME`) or user home (`HOME` / `USERPROFILE`).
-    pub fn lokr_home(&self) -> Option<PathBuf> {
+    pub fn lokr_home(&self) -> Option<NormalizedPath> {
         self.non_empty_path(EnvKey::LokrHome)
             .or_else(|| self.user_home())
     }
 
     /// Resolve the user home directory (`HOME`, falling back to `USERPROFILE`).
-    pub fn user_home(&self) -> Option<PathBuf> {
+    pub fn user_home(&self) -> Option<NormalizedPath> {
         self.non_empty_path(EnvKey::Home)
             .or_else(|| self.non_empty_path(EnvKey::UserProfile))
     }
@@ -215,16 +215,16 @@ impl Snapshot {
         self.get_os(EnvKey::WaylandDisplay)
     }
 
-    pub fn preview_dir(&self) -> Option<PathBuf> {
+    pub fn preview_dir(&self) -> Option<NormalizedPath> {
         self.non_empty_path(EnvKey::LokrWritePreviewDir)
     }
 
-    fn non_empty_path(&self, key: EnvKey) -> Option<PathBuf> {
+    fn non_empty_path(&self, key: EnvKey) -> Option<NormalizedPath> {
         let value = self.get_os(key)?;
         if value.is_empty() {
             return None;
         }
-        Some(PathBuf::from(value))
+        Some(NormalizedPath::new(value))
     }
 }
 
@@ -299,7 +299,7 @@ mod tests {
         // Empty HOME falls back cleanly to USERPROFILE.
         assert_eq!(
             blank_and_invalid.user_home(),
-            Some(PathBuf::from("/fallback/home"))
+            Some(NormalizedPath::new("/fallback/home"))
         );
         assert!(blank_and_invalid.preview_dir().is_none());
 
@@ -311,8 +311,14 @@ mod tests {
             ("DISPLAY", ":0"),
         ]);
         assert!(enabled.scan_keyring());
-        assert_eq!(enabled.lokr_home(), Some(PathBuf::from("/custom/lokr")));
-        assert_eq!(enabled.user_home(), Some(PathBuf::from("/ignored/home")));
+        assert_eq!(
+            enabled.lokr_home(),
+            Some(NormalizedPath::new("/custom/lokr"))
+        );
+        assert_eq!(
+            enabled.user_home(),
+            Some(NormalizedPath::new("/ignored/home"))
+        );
         assert!(enabled.has_linux_display());
     }
 
@@ -323,7 +329,10 @@ mod tests {
             ("lokr_scan_keyring", "1"),
         ];
         let win = Snapshot::from_pairs_for(pairs, true);
-        assert_eq!(win.user_home(), Some(PathBuf::from("C:\\Users\\Alice")));
+        assert_eq!(
+            win.user_home(),
+            Some(NormalizedPath::new("C:\\Users\\Alice"))
+        );
         assert!(win.scan_keyring());
 
         let unix = Snapshot::from_pairs_for(pairs, false);
