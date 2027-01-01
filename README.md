@@ -75,7 +75,18 @@ shell, sends the exact value to stdin without adding a newline, and discards
 both stdout and stderr. Put `--to-command` last; every following argument belongs
 to the command. The selected command is trusted to handle the credential safely.
 
-Only `stored`, `cancelled` or `failed` is printed, with exit code 0, 3 or 1.
+Only `stored`, `cancelled` or `failed` is printed on stdout.
+
+| Exit code | Printed | Meaning |
+|---|---|---|
+| 0 | `stored` | The value was delivered and registered. |
+| 3 | `cancelled` | The user cancelled. |
+| 1 | `failed` | Invalid arguments, three format mismatches, or a failed delivery or registration. |
+| 5 | `failed` | No window and no controlling terminal could be shown. Nothing was entered or delivered. |
+
+Any other exit status means the prompt process itself crashed. When a window
+cannot open, stderr says why in the window backend's own words, never with
+anything typed.
 Successful delivery registers only the title and sink location in
 `~/.lokr/requests/`; catalog scans and MCP listings include that metadata. No API
 returns the credential. A failed catalog update reports `failed` even if delivery

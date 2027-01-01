@@ -26,6 +26,16 @@ impl std::fmt::Display for RequestError {
 }
 impl std::error::Error for RequestError {}
 
+/// Why a [`Prompt`] returned no answer. Like [`RequestError`] it carries no
+/// text, so nothing typed can travel in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptError {
+    /// No window and no controlling terminal could ask for the value.
+    Unavailable,
+    /// The user was asked, but gave no acceptable value in three attempts.
+    Exhausted,
+}
+
 pub const WARNING: &str = "This is NOT your computer or login password.";
 /// Shown instead of [`WARNING`] for `--elevation`: sudo asks for exactly that.
 pub const ELEVATION_WARNING: &str = "This is your account password. It goes only to sudo.";
@@ -356,7 +366,7 @@ pub trait Prompt {
         &mut self,
         request: &Request,
         validation: &mut Validation,
-    ) -> Result<Option<Zeroizing<String>>, RequestError>;
+    ) -> Result<Option<Zeroizing<String>>, PromptError>;
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -364,13 +374,15 @@ pub enum Status {
     Stored,
     Cancelled,
     Failed,
+    /// No prompt could be shown, so no value was entered and no sink ran.
+    Unavailable,
 }
 impl Status {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Stored => "stored",
             Self::Cancelled => "cancelled",
-            Self::Failed => "failed",
+            Self::Failed | Self::Unavailable => "failed",
         }
     }
     pub fn code(self) -> i32 {
@@ -378,6 +390,7 @@ impl Status {
             Self::Stored => 0,
             Self::Cancelled => 3,
             Self::Failed => 1,
+            Self::Unavailable => crate::session::UNAVAILABLE,
         }
     }
 }
@@ -406,7 +419,8 @@ pub fn execute(request: &Request, prompt: &mut dyn Prompt) -> Status {
             }
         }
         Ok(None) => Status::Cancelled,
-        Err(RequestError) => Status::Failed,
+        Err(PromptError::Unavailable) => Status::Unavailable,
+        Err(PromptError::Exhausted) => Status::Failed,
     }
 }
 
@@ -572,14 +586,14 @@ mod tests {
             &mut self,
             _: &Request,
             validation: &mut Validation,
-        ) -> Result<Option<Zeroizing<String>>, RequestError> {
+        ) -> Result<Option<Zeroizing<String>>, PromptError> {
             for input in ["wrong", "also wrong", "1234"] {
                 self.attempts += 1;
                 if validation.accept(input) {
                     return Ok(Some(Zeroizing::new(input.into())));
                 }
             }
-            Err(RequestError)
+            Err(PromptError::Exhausted)
         }
     }
     #[test]

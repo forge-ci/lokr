@@ -1,5 +1,5 @@
 //! Native masked window and controlling-terminal fallback.
-use crate::request::{Prompt, Request, RequestError, Validation, FORMAT_ERROR};
+use crate::request::{Prompt, PromptError, Request, Validation, FORMAT_ERROR};
 #[cfg(feature = "gui")]
 use kernal_api::gfx::{
     self, App, Event, Frame, Icon, Key, Placement, TextRole, TextStyle, Theme, ThemeMode,
@@ -12,12 +12,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
 
-type Answer = Result<Option<Zeroizing<String>>, RequestError>;
+type Answer = Result<Option<Zeroizing<String>>, PromptError>;
 pub struct SystemPrompt;
 impl Prompt for SystemPrompt {
     fn collect(&mut self, request: &Request, validation: &mut Validation) -> Answer {
         if crate::request::interaction_disabled() {
-            return Err(RequestError);
+            return Err(PromptError::Unavailable);
         }
         #[cfg(not(feature = "gui"))]
         {
@@ -34,8 +34,10 @@ impl Prompt for SystemPrompt {
             // like a hang, so every request asks to stay above ordinary windows.
             // Compact and fixed-size: a password prompt, not a form.
             let (width, height) = window_size(request);
-            let open = |request: &Request| -> Result<(), ()> {
-                let validation = Validation::new(request.pattern.as_deref()).map_err(|_| ())?;
+            let validator = || {
+                Validation::new(request.pattern.as_deref()).map_err(|_| PromptError::Unavailable)
+            };
+            let open = |validation: Validation| {
                 let options = WindowOptions::new(window_title(request))
                     .size(width, height)
                     .placement(Placement::Centered)
@@ -57,23 +59,30 @@ impl Prompt for SystemPrompt {
                         output: output.clone(),
                     },
                 )
-                .map_err(|_| ())
             };
-            let mut opened = open(request);
+            let mut opened = open(validator()?);
             // F5: a Wayland window can fail to open (libwayland-client missing
             // under nix-ld). The same binary opens through XWayland, so retry
             // there before giving up to the terminal.
             if opened.is_err() && should_retry_over_x11() {
                 crate::env::clear_wayland_for_x11_retry();
-                opened = open(request);
+                opened = open(validator()?);
             }
-            if opened.is_err() {
+            if let Err(error) = &opened {
+                report_window_error(error);
                 return TtyPrompt.collect(request, validation);
             }
-            let answer = output.lock().map_err(|_| RequestError)?.take();
+            let answer = output.lock().map_err(|_| PromptError::Unavailable)?.take();
             answer
         }
     }
+}
+
+/// Say on stderr why the window did not open. The text is the window backend's
+/// own and is produced without access to anything typed.
+#[cfg(feature = "gui")]
+pub(crate) fn report_window_error(error: &gfx::GfxError) {
+    eprintln!("lokr: the window did not open: {error}");
 }
 
 /// A failed Wayland open is worth retrying over X11 only when both are set.
@@ -290,7 +299,7 @@ impl Window {
             self.error = true;
             if self.validation.exhausted() {
                 if let Ok(mut output) = self.output.lock() {
-                    *output = Err(RequestError);
+                    *output = Err(PromptError::Exhausted);
                 }
                 true
             } else {
@@ -304,7 +313,7 @@ pub struct TtyPrompt;
 impl Prompt for TtyPrompt {
     fn collect(&mut self, request: &Request, validation: &mut Validation) -> Answer {
         if crate::request::interaction_disabled() {
-            return Err(RequestError);
+            return Err(PromptError::Unavailable);
         }
         // Never read MCP stdin or write prompts to the agent's stdout/stderr.
         #[cfg(unix)]
@@ -314,7 +323,7 @@ impl Prompt for TtyPrompt {
         let mut tty = std::fs::OpenOptions::new()
             .write(true)
             .open(tty_name)
-            .map_err(|_| RequestError)?;
+            .map_err(|_| PromptError::Unavailable)?;
         writeln!(
             tty,
             "\n{}\n{}\nRequesting process: {}\n{}",
@@ -323,19 +332,19 @@ impl Prompt for TtyPrompt {
             request.requester,
             request.warning()
         )
-        .map_err(|_| RequestError)?;
+        .map_err(|_| PromptError::Unavailable)?;
         if let Some(hint) = &request.hint {
-            writeln!(tty, "Expected format: {hint}").map_err(|_| RequestError)?;
+            writeln!(tty, "Expected format: {hint}").map_err(|_| PromptError::Unavailable)?;
         }
         if let Some(pattern) = &request.pattern {
-            writeln!(tty, "Must fully match: {pattern}").map_err(|_| RequestError)?;
+            writeln!(tty, "Must fully match: {pattern}").map_err(|_| PromptError::Unavailable)?;
         }
-        writeln!(tty, "Submit an empty input to cancel.").map_err(|_| RequestError)?;
+        writeln!(tty, "Submit an empty input to cancel.").map_err(|_| PromptError::Unavailable)?;
         while !validation.exhausted() {
             let mut value = Zeroizing::new(String::with_capacity(65536));
             if request.multiline {
                 writeln!(tty, "Enter masked lines; an empty line finishes.")
-                    .map_err(|_| RequestError)?;
+                    .map_err(|_| PromptError::Unavailable)?;
             }
             loop {
                 let mut line = Zeroizing::new(
@@ -344,7 +353,7 @@ impl Prompt for TtyPrompt {
                     } else {
                         "Credential: "
                     })
-                    .map_err(|_| RequestError)?,
+                    .map_err(|_| PromptError::Unavailable)?,
                 );
                 if line.is_empty() {
                     break;
@@ -365,8 +374,8 @@ impl Prompt for TtyPrompt {
                 return Ok(Some(value));
             }
             value.zeroize();
-            writeln!(tty, "{FORMAT_ERROR}").map_err(|_| RequestError)?;
+            writeln!(tty, "{FORMAT_ERROR}").map_err(|_| PromptError::Unavailable)?;
         }
-        Err(RequestError)
+        Err(PromptError::Exhausted)
     }
 }

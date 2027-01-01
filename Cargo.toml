@@ -10,7 +10,7 @@ repository = "https://github.com/forge-ci/lokr"
 authors = ["Zach Vorhies"]
 
 [dependencies]
-kernal-api = { git = "https://github.com/forge-ci/kernal-api.git", rev = "0cf798d1a2682b100bffc590b7db0329686e8bfc", default-features = false, features = ["json"] }
+kernal-api = { git = "https://github.com/forge-ci/kernal-api.git", rev = "a9e3a8d94648315bd73cf7d51c6db81dab3d51b0", default-features = false, features = ["json"] }
 
 regex = "1"
 serde = { version = "1", features = ["derive"] }

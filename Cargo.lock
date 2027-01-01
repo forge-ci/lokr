@@ -870,7 +870,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "kernal-api"
 version = "0.1.50"
-source = "git+https://github.com/forge-ci/kernal-api.git?rev=0cf798d1a2682b100bffc590b7db0329686e8bfc#0cf798d1a2682b100bffc590b7db0329686e8bfc"
+source = "git+https://github.com/forge-ci/kernal-api.git?rev=a9e3a8d94648315bd73cf7d51c6db81dab3d51b0#a9e3a8d94648315bd73cf7d51c6db81dab3d51b0"
 dependencies = [
  "blake3",
  "egui",
@@ -882,6 +882,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation",
  "raw-window-handle",
+ "rayon-core",
  "running-process",
  "serde",
  "serde_json",
