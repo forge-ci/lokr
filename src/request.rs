@@ -12,8 +12,17 @@ pub fn interaction_disabled() -> bool {
         || crate::env::Snapshot::capture().test_mode()
         || std::env::current_exe()
             .ok()
-            .and_then(|p| p.parent().map(|p| p.ends_with("deps")))
-            .unwrap_or(false)
+            .is_some_and(|exe| is_cargo_test_path(&exe))
+}
+
+/// Cargo runs test programs from `<profile>/deps/`. Since 1.102 it runs them
+/// from `<profile>/build/<package>/<hash>/out/`.
+fn is_cargo_test_path(exe: &std::path::Path) -> bool {
+    let Some(dir) = exe.parent() else {
+        return false;
+    };
+    dir.ends_with("deps")
+        || (dir.ends_with("out") && dir.ancestors().nth(3).is_some_and(|p| p.ends_with("build")))
 }
 
 /// Deliberately carries no input or backend diagnostics that could expose a value.
@@ -578,6 +587,17 @@ pub(crate) fn recorded() -> Vec<crate::Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cargo_test_programs_are_recognised_in_both_layouts() {
+        let is_test = |exe: &str| is_cargo_test_path(std::path::Path::new(exe));
+        assert!(is_test("target/debug/deps/integration-1a2b"));
+        assert!(is_test("target/debug/build/lokr/1a2b/out/integration-1a2b"));
+        assert!(!is_test("target/debug/lokr"));
+        assert!(!is_test("/usr/local/bin/lokr"));
+        assert!(!is_test("/home/me/out/lokr"));
+    }
+
     struct Fake {
         attempts: usize,
     }
